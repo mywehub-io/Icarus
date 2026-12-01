@@ -13,8 +13,12 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/wehubfusion/Icarus/pkg/client"
 	sdkerrors "github.com/wehubfusion/Icarus/pkg/errors"
 	"github.com/wehubfusion/Icarus/pkg/message"
 )
@@ -113,10 +117,13 @@ func newHeartbeatRunner() *Runner {
 type fakeHeartbeatKV struct {
 	jetstream.KeyValue
 
-	mu        sync.Mutex
-	entries   map[string]*fakeKVEntry
-	rev       uint64
-	puts      int
+	mu      sync.Mutex
+	entries map[string]*fakeKVEntry
+	rev     uint64
+	puts    int
+	gets    int
+	// history is every value stored, in order, decoded (zero for a value that is not a heartbeat).
+	history   []executionHeartbeat
 	getErr    error // returned by every Get call when set
 	createErr error // returned by every Create call when set
 	updateErr error // returned by every Update call when set
@@ -144,7 +151,34 @@ func (kv *fakeHeartbeatKV) store(key string, value []byte, created time.Time) ui
 	}
 	kv.rev++
 	kv.entries[key] = &fakeKVEntry{key: key, value: value, rev: kv.rev, created: created}
+	var hb executionHeartbeat
+	_ = json.Unmarshal(value, &hb)
+	kv.history = append(kv.history, hb)
 	return kv.rev
+}
+
+// writes returns a copy of every value stored so far.
+func (kv *fakeHeartbeatKV) writes() []executionHeartbeat {
+	kv.mu.Lock()
+	defer kv.mu.Unlock()
+	return append([]executionHeartbeat(nil), kv.history...)
+}
+
+// getCount is how many Get calls were made.
+func (kv *fakeHeartbeatKV) getCount() int {
+	kv.mu.Lock()
+	defer kv.mu.Unlock()
+	return kv.gets
+}
+
+// revision returns the stored revision of key, or 0.
+func (kv *fakeHeartbeatKV) revision(key string) uint64 {
+	kv.mu.Lock()
+	defer kv.mu.Unlock()
+	if e, ok := kv.entries[key]; ok {
+		return e.rev
+	}
+	return 0
 }
 
 // seed stores hb under key as if written at created.
@@ -177,6 +211,7 @@ func (kv *fakeHeartbeatKV) entry(t *testing.T, key string) (executionHeartbeat, 
 
 func (kv *fakeHeartbeatKV) Get(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
 	kv.mu.Lock()
+	kv.gets++
 	if kv.getErr != nil {
 		kv.mu.Unlock()
 		return nil, kv.getErr
@@ -249,7 +284,7 @@ func TestStartAckHeartbeat_ExtendsUntilStopped(t *testing.T) {
 	jsMsg := &heartbeatMsg{}
 	msg := buildMessageFor(t, jsMsg)
 
-	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), msg, "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), msg, nil, "wf1", "run1", "node1")
 	time.Sleep(60 * time.Millisecond)
 	stop()
 
@@ -275,7 +310,7 @@ func TestStartAckHeartbeat_StopsOnContextCancellation(t *testing.T) {
 	msg := buildMessageFor(t, jsMsg)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	_, stop := newHeartbeatRunner().startAckHeartbeat(ctx, msg, "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunner().startAckHeartbeat(ctx, msg, nil, "wf1", "run1", "node1")
 	cancel()
 
 	// stop() blocks until the goroutine exits, so this returning at all proves cancellation
@@ -298,7 +333,7 @@ func TestStartAckHeartbeat_SurvivesExtensionFailure(t *testing.T) {
 	jsMsg := &heartbeatMsg{err: context.DeadlineExceeded}
 	msg := buildMessageFor(t, jsMsg)
 
-	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), msg, "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), msg, nil, "wf1", "run1", "node1")
 	time.Sleep(60 * time.Millisecond)
 	stop()
 
@@ -312,7 +347,7 @@ func TestStartAckHeartbeat_SurvivesExtensionFailure(t *testing.T) {
 func TestStartAckHeartbeat_NoJetStreamMessageIsNoOp(t *testing.T) {
 	withShortHeartbeat(t, 5*time.Millisecond)
 
-	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), message.NewMessage(), "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), message.NewMessage(), nil, "wf1", "run1", "node1")
 	time.Sleep(20 * time.Millisecond)
 	stop()
 	stop() // idempotent
@@ -325,7 +360,7 @@ func TestStartAckHeartbeat_StopIsIdempotent(t *testing.T) {
 	jsMsg := &heartbeatMsg{}
 	msg := buildMessageFor(t, jsMsg)
 
-	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), msg, "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunner().startAckHeartbeat(context.Background(), msg, nil, "wf1", "run1", "node1")
 
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
@@ -344,7 +379,7 @@ func TestStartAckHeartbeat_WritesExecutionHeartbeat(t *testing.T) {
 	msg := buildMessageFor(t, jsMsg)
 	kv := &fakeHeartbeatKV{}
 
-	_, stop := newHeartbeatRunnerWithKV(kv).startAckHeartbeat(context.Background(), msg, "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunnerWithKV(kv).startAckHeartbeat(context.Background(), msg, nil, "wf1", "run1", "node1")
 	time.Sleep(60 * time.Millisecond) // ~12 ticks at 5ms, so ~4 KV writes expected
 	stop()
 
@@ -371,7 +406,7 @@ func TestStartAckHeartbeat_SurvivesKVWriteFailure(t *testing.T) {
 	msg := buildMessageFor(t, jsMsg)
 	kv := &fakeHeartbeatKV{putErr: context.DeadlineExceeded}
 
-	_, stop := newHeartbeatRunnerWithKV(kv).startAckHeartbeat(context.Background(), msg, "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunnerWithKV(kv).startAckHeartbeat(context.Background(), msg, nil, "wf1", "run1", "node1")
 	time.Sleep(60 * time.Millisecond)
 	stop()
 
@@ -388,7 +423,8 @@ const claimKey = "wf1.run1.node1"
 func claimWith(t *testing.T, kv *fakeHeartbeatKV, jsMsg *heartbeatMsg, executionID string) bool {
 	t.Helper()
 	msg := buildMessageFor(t, jsMsg)
-	return newHeartbeatRunnerWithKV(kv).claimOrNak(context.Background(), msg, "wf1", "run1", "node1", executionID)
+	_, ok := newHeartbeatRunnerWithKV(kv).claimOrNak(context.Background(), msg, "wf1", "run1", "node1", executionID)
+	return ok
 }
 
 // A unit another pod is running, and heartbeating, is not run twice: the delivery is nak'd with
@@ -602,9 +638,257 @@ func TestClaimOrNak_NoHeartbeatKV_ProcessesAnyway(t *testing.T) {
 	jsMsg := &heartbeatMsg{}
 	msg := buildMessageFor(t, jsMsg)
 
-	proceed := newHeartbeatRunner().claimOrNak(context.Background(), msg, "wf1", "run1", "node1", "exec1")
+	_, proceed := newHeartbeatRunner().claimOrNak(context.Background(), msg, "wf1", "run1", "node1", "exec1")
 
 	if !proceed {
 		t.Fatal("expected claimOrNak to proceed when heartbeatKV is nil")
 	}
+}
+
+// Once another execution holds the entry, the refresh is refused: the next tick writes nothing,
+// no later tick writes, the refusal is logged once and counted as "refresh", and the ack deadline
+// keeps being extended (the unit keeps running, as after a failed write).
+func TestStartAckHeartbeat_RefreshStopsWhenClaimLost(t *testing.T) {
+	withShortHeartbeat(t, 5*time.Millisecond)
+	kv := &fakeHeartbeatKV{}
+	kv.seed(t, claimTestKey, ownRunning("exec1"), time.Now())
+	cl := claimOn(kv, kv.revision(claimTestKey))
+	jsMsg, msg := unitMsg(t, 1, nil)
+	core, logs := observer.New(zapcore.WarnLevel)
+	obs := &refusalCounter{}
+	r := newHeartbeatRunnerWithKV(kv)
+	r.logger = zap.New(core)
+	r.unitObserver = obs
+
+	_, stop := r.startAckHeartbeat(context.Background(), msg, cl, "wf1", "run1", "node1")
+	defer stop()
+	eventually(t, 2*time.Second, "a refresh through the claim", func() bool { return len(kv.writes()) >= 2 })
+
+	newer := executionHeartbeat{ExecutionID: "exec2", State: heartbeatRunning, Owner: "another-process"}
+	kv.seed(t, claimTestKey, newer, time.Now())
+	writesAtLoss := len(kv.writes())
+	eventually(t, 2*time.Second, "the refusal", func() bool { return obs.count("TEST", claimStateRefresh) == 1 })
+	extensions := jsMsg.inProgress.Load()
+	time.Sleep(20 * executionHeartbeatEveryNTicks * 5 * time.Millisecond) // about 20 more refresh ticks
+
+	if got := len(kv.writes()); got != writesAtLoss {
+		t.Fatalf("%d writes after the claim was lost, want none", got-writesAtLoss)
+	}
+	if hb, _ := kv.entry(t, claimTestKey); hb != newer {
+		t.Fatalf("entry = %+v, want the newer claim unchanged", hb)
+	}
+	if got := obs.count("TEST", claimStateRefresh); got != 1 {
+		t.Fatalf("refused refresh count = %d, want 1 (no later tick writes)", got)
+	}
+	if got := logs.FilterMessage(claimRefusedLog).Len(); got != 1 {
+		t.Fatalf("refusal log lines = %d, want 1", got)
+	}
+	if jsMsg.inProgress.Load() <= extensions {
+		t.Fatal("the ack deadline must keep being extended after the claim is lost")
+	}
+}
+
+// reportJS is a message.JSContext for the result publish only. Each Publish calls onPublish,
+// waits hold (or until its context ends) and returns err.
+type reportJS struct {
+	hold      time.Duration
+	err       error
+	onPublish func(start bool)
+}
+
+func (js *reportJS) Publish(ctx context.Context, _ string, _ []byte, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	if js.onPublish != nil {
+		js.onPublish(true)
+		defer js.onPublish(false)
+	}
+	select {
+	case <-time.After(js.hold):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if js.err != nil {
+		return nil, js.err
+	}
+	return &jetstream.PubAck{Stream: "RESULTS", Sequence: 1}, nil
+}
+func (js *reportJS) Stream(context.Context, string) (jetstream.Stream, error) {
+	return nil, jetstream.ErrStreamNotFound
+}
+func (js *reportJS) CreateStream(context.Context, jetstream.StreamConfig) (jetstream.Stream, error) {
+	return nil, nil
+}
+func (js *reportJS) Consumer(context.Context, string, string) (jetstream.Consumer, error) {
+	return nil, errors.New("not used")
+}
+func (js *reportJS) CreateConsumer(context.Context, string, jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+	return nil, errors.New("not used")
+}
+
+// reportWindow records the claim writes made while the result was being published.
+type reportWindow struct {
+	kv         *fakeHeartbeatKV
+	mu         sync.Mutex
+	start, end int
+}
+
+func (w *reportWindow) onPublish(start bool) {
+	n := len(w.kv.writes())
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if start {
+		w.start = n
+	} else {
+		w.end = n
+	}
+}
+
+// refreshes is how many running refreshes of exec1 landed while the report was blocked.
+func (w *reportWindow) refreshes() int {
+	w.mu.Lock()
+	start, end := w.start, w.end
+	w.mu.Unlock()
+	n := 0
+	for _, hb := range w.kv.writes()[start:end] {
+		if hb.State == heartbeatRunning && hb.ExecutionID == "exec1" {
+			n++
+		}
+	}
+	return n
+}
+
+// reportRunner is a runner over kv whose result publish waits hold and then returns pubErr. The
+// service publishes once (no retries) so a failed report returns at once.
+func reportRunner(t *testing.T, kv *fakeHeartbeatKV, hold time.Duration, pubErr error) (*Runner, *reportWindow) {
+	t.Helper()
+	w := &reportWindow{kv: kv}
+	svc, err := message.NewMessageService(&reportJS{hold: hold, err: pubErr, onPublish: w.onPublish}, 5, 1, "RESULTS", "result")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetLogger(zap.NewNop())
+	r := newHeartbeatRunnerWithKV(kv)
+	r.client = &client.Client{Messages: svc}
+	r.processTimeout = time.Minute
+	r.tracer = otel.Tracer("icarus/runner/test")
+	return r, w
+}
+
+// unitResult is a successful result of the unit unitMsg builds.
+func unitResult() message.Message {
+	m := message.NewMessage()
+	m.Workflow = &message.Workflow{WorkflowID: "wf1", RunID: "run1"}
+	m.Payload = &message.Payload{ExecutionID: "exec1", NodeID: "node1", WorkflowID: "wf1", RunID: "run1",
+		BlobReference: &message.BlobReference{URL: "blob://results/exec1", SizeBytes: 1}}
+	return *m
+}
+
+func ackableUnit(t *testing.T) (*ackMsg, *message.Message) {
+	t.Helper()
+	hb, _ := unitMsg(t, 1, nil)
+	jsMsg := &ackMsg{heartbeatMsg: hb}
+	msg, err := message.FromJetStreamMsg(jsMsg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jsMsg, msg
+}
+
+// reportHold is how long the tests' reports block: over six refresh intervals at the tests'
+// 5 ms tick (a refresh every executionHeartbeatEveryNTicks ticks).
+const reportHold = 100 * time.Millisecond
+
+// assertNoWriteAfter fails if any claim write lands after the entry reached state.
+func assertNoWriteAfter(t *testing.T, kv *fakeHeartbeatKV, state string) {
+	t.Helper()
+	writes := kv.writes()
+	time.Sleep(10 * executionHeartbeatEveryNTicks * 5 * time.Millisecond) // about 10 refresh ticks
+	after := kv.writes()
+	if len(after) != len(writes) {
+		t.Fatalf("%d claim writes after the entry turned %s, want none", len(after)-len(writes), state)
+	}
+	if last := after[len(after)-1]; last.State != state {
+		t.Fatalf("last claim write = %+v, want %s", last, state)
+	}
+}
+
+// The claim is refreshed while the result is reported (the report can take minutes; a claim with
+// no write for claimStaleAfter is taken over by another delivery), turns "done" after it, and is
+// not refreshed after "done".
+func TestClaimRefreshedWhileReporting(t *testing.T) {
+	withShortHeartbeat(t, 5*time.Millisecond)
+	kv := &fakeHeartbeatKV{}
+	r, w := reportRunner(t, kv, reportHold, nil)
+	r.processor = funcProcessor(func(context.Context, *message.Message) (message.Message, error) {
+		return unitResult(), nil
+	})
+	jsMsg, msg := ackableUnit(t)
+
+	if err := r.processMessage(context.Background(), msg); err != nil {
+		t.Fatalf("processMessage: %v", err)
+	}
+	if jsMsg.acks.Load() != 1 {
+		t.Fatalf("acks = %d, want 1 (the result was reported)", jsMsg.acks.Load())
+	}
+	if got := w.refreshes(); got < 2 {
+		t.Fatalf("claim refreshes during the report = %d, want at least 2 (it blocked %s, refresh every %s)",
+			got, reportHold, executionHeartbeatEveryNTicks*5*time.Millisecond)
+	}
+	if hb, _ := kv.entry(t, claimTestKey); hb.State != heartbeatDone || hb.ExecutionID != "exec1" {
+		t.Fatalf("entry = %+v, want exec1 done", hb)
+	}
+	assertNoWriteAfter(t, kv, heartbeatDone)
+}
+
+// The kept-result path (a unit already executed here whose result could not be published) also
+// keeps the claim fresh while its report runs.
+func TestKeptResultReportRefreshesClaim(t *testing.T) {
+	withShortHeartbeat(t, 5*time.Millisecond)
+	kv := &fakeHeartbeatKV{}
+	r, w := reportRunner(t, kv, reportHold, nil)
+	r.processor = funcProcessor(func(context.Context, *message.Message) (message.Message, error) {
+		t.Error("a unit with a kept result must not run again")
+		return message.Message{}, errors.New("ran again")
+	})
+	r.keepUnpublished("exec1", unitResult())
+	jsMsg, msg := ackableUnit(t)
+
+	if err := r.processMessage(context.Background(), msg); err != nil {
+		t.Fatalf("processMessage: %v", err)
+	}
+	if jsMsg.acks.Load() != 1 {
+		t.Fatalf("acks = %d, want 1 (the kept result was reported)", jsMsg.acks.Load())
+	}
+	if got := w.refreshes(); got < 2 {
+		t.Fatalf("claim refreshes during the kept result's report = %d, want at least 2", got)
+	}
+	if hb, _ := kv.entry(t, claimTestKey); hb.State != heartbeatDone {
+		t.Fatalf("entry = %+v, want done", hb)
+	}
+	assertNoWriteAfter(t, kv, heartbeatDone)
+}
+
+// A report that fails transiently keeps the claim fresh while it runs, then the refresh stops
+// before the entry turns "retrying", and nothing refreshes it after.
+func TestFailedReportStopsRefreshBeforeRetrying(t *testing.T) {
+	withShortHeartbeat(t, 5*time.Millisecond)
+	kv := &fakeHeartbeatKV{}
+	r, w := reportRunner(t, kv, reportHold, fmt.Errorf("publish: %w", syscall.ECONNRESET))
+	r.processor = funcProcessor(func(context.Context, *message.Message) (message.Message, error) {
+		return unitResult(), nil
+	})
+	jsMsg, msg := ackableUnit(t)
+
+	if err := r.processMessage(context.Background(), msg); !errors.Is(err, message.ErrResultNotPublished) {
+		t.Fatalf("processMessage err = %v, want ErrResultNotPublished", err)
+	}
+	if got := w.refreshes(); got < 2 {
+		t.Fatalf("claim refreshes during the failed report = %d, want at least 2", got)
+	}
+	if hb, _ := kv.entry(t, claimTestKey); hb.State != heartbeatRetrying || hb.RetryAt == "" {
+		t.Fatalf("entry = %+v, want retrying with a retry time", hb)
+	}
+	if naks := jsMsg.delayedNaks(); len(naks) != 1 {
+		t.Fatalf("delayed naks = %v, want one (the retry)", naks)
+	}
+	assertNoWriteAfter(t, kv, heartbeatRetrying)
 }

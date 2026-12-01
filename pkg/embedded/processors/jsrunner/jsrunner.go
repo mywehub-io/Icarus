@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -142,6 +143,11 @@ func (n *JSRunnerNode) executeScript(ctx context.Context, input runtime.ProcessI
 			inputData = nestedInput
 		}
 	}
+
+	// A script computes in float64 by JavaScript's definition. A number read exactly (a
+	// json.Number, jsonnum) would reach goja as a Go string type, so "input.n + 1" would join
+	// text; it is handed over as the float64 it equals, as it was before numbers were exact.
+	inputData = jsNumbers(inputData)
 
 	if err := vm.Set("input", inputData); err != nil {
 		return nil, NewExecutionError(n.NodeId(), "failed to set input variable", input.ItemIndex, 0, 0, err)
@@ -434,4 +440,60 @@ func wrapScript(script string) string {
 		return asExpression
 	}
 	return fmt.Sprintf("(function() {\n%s\n})()", script)
+}
+
+// jsNumbers returns v with every json.Number as a float64, as JavaScript reads a number. Maps and
+// slices are copied only on the path to a json.Number, so input without one is handed to the VM as
+// it is (goja wraps a Go map live, and a script that writes to input keeps writing to it). A number
+// beyond the float64 range becomes ±Inf or 0, as JavaScript's own Number() parses it.
+func jsNumbers(v interface{}) interface{} {
+	out, _ := jsNumbersIn(v)
+	return out
+}
+
+// jsNumbersIn is jsNumbers, also reporting whether anything changed.
+func jsNumbersIn(v interface{}) (interface{}, bool) {
+	switch t := v.(type) {
+	case json.Number:
+		f, _ := strconv.ParseFloat(string(t), 64)
+		return f, true
+	case map[string]interface{}:
+		var out map[string]interface{}
+		for k, e := range t {
+			c, changed := jsNumbersIn(e)
+			if !changed {
+				continue
+			}
+			if out == nil {
+				out = make(map[string]interface{}, len(t))
+				for k2, e2 := range t {
+					out[k2] = e2
+				}
+			}
+			out[k] = c
+		}
+		if out == nil {
+			return t, false
+		}
+		return out, true
+	case []interface{}:
+		var out []interface{}
+		for i, e := range t {
+			c, changed := jsNumbersIn(e)
+			if !changed {
+				continue
+			}
+			if out == nil {
+				out = make([]interface{}, len(t))
+				copy(out, t)
+			}
+			out[i] = c
+		}
+		if out == nil {
+			return t, false
+		}
+		return out, true
+	default:
+		return v, false
+	}
 }

@@ -584,7 +584,7 @@ func TestHandOff_CopyDeliveredHereDuringTheHandOffRuns(t *testing.T) {
 	r.republish = func(_ context.Context, m *nats.Msg) (*jetstream.PubAck, error) {
 		// The copy arrives here immediately: what would its processMessage see?
 		localAtPublish = r.localExecution("exec1")
-		claimAtPublish, _ = claimExecutionUnit(context.Background(), kv, key,
+		claimAtPublish, _, _ = claimExecutionUnit(context.Background(), kv, key,
 			executionHeartbeat{ExecutionID: "exec1", State: heartbeatRunning, Owner: processToken}, time.Now())
 		return &jetstream.PubAck{Stream: "TEST", Sequence: 42}, nil
 	}
@@ -608,7 +608,7 @@ func TestClaim_QueuedIsClaimable(t *testing.T) {
 	kv := &fakeHeartbeatKV{}
 	key := executionHeartbeatKey("wf1", "run1", "node1")
 	kv.seed(t, key, executionHeartbeat{ExecutionID: "exec1", State: heartbeatQueued, Owner: "another-process", QueuedSeq: 42}, time.Now())
-	outcome, err := claimExecutionUnit(context.Background(), kv, key,
+	outcome, _, err := claimExecutionUnit(context.Background(), kv, key,
 		executionHeartbeat{ExecutionID: "exec1", State: heartbeatRunning, Owner: processToken}, time.Now())
 	if err != nil || outcome != claimWon {
 		t.Fatalf("claim = %v, %v; want claimWon", outcome, err)
@@ -624,7 +624,7 @@ func TestClaim_QueuedEntryRewrittenUnderTheClaimIsStillTaken(t *testing.T) {
 	kv.afterGet = func() {
 		kv.seed(t, key, executionHeartbeat{ExecutionID: "exec1", State: heartbeatQueued, Owner: processToken, QueuedSeq: 42}, time.Now())
 	}
-	outcome, err := claimExecutionUnit(context.Background(), kv, key,
+	outcome, _, err := claimExecutionUnit(context.Background(), kv, key,
 		executionHeartbeat{ExecutionID: "exec1", State: heartbeatRunning, Owner: "copy-process"}, time.Now())
 	if err != nil || outcome != claimWon {
 		t.Fatalf("claim = %v, %v; want claimWon after reading the entry again", outcome, err)
@@ -634,7 +634,7 @@ func TestClaim_QueuedEntryRewrittenUnderTheClaimIsStillTaken(t *testing.T) {
 	kv.afterGet = func() {
 		kv.seed(t, key, executionHeartbeat{ExecutionID: "exec1", State: heartbeatRunning, Owner: "rival"}, time.Now())
 	}
-	outcome, _ = claimExecutionUnit(context.Background(), kv, key,
+	outcome, _, _ = claimExecutionUnit(context.Background(), kv, key,
 		executionHeartbeat{ExecutionID: "exec1", State: heartbeatRunning, Owner: "copy-process"}, time.Now())
 	if outcome != claimBusy {
 		t.Fatalf("claim = %v against a rival that claimed first, want claimBusy", outcome)
@@ -745,7 +745,7 @@ func TestStartAckHeartbeat_NoRefreshLandsAfterStopKV(t *testing.T) {
 	msg := buildMessageFor(t, &heartbeatMsg{})
 	r := newHeartbeatRunnerWithKV(kv)
 	for i := 0; i < 20; i++ {
-		stopKV, stop := r.startAckHeartbeat(context.Background(), msg, "wf1", "run1", "node1")
+		stopKV, stop := r.startAckHeartbeat(context.Background(), msg, nil, "wf1", "run1", "node1")
 		time.Sleep(time.Duration(5+i) * time.Millisecond) // stop at varying points, often mid-write
 		stopKV()
 		stoppedAt := time.Now()

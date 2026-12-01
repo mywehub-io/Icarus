@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/wehubfusion/Icarus/pkg/embedded/runtime"
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 	"github.com/wehubfusion/Icarus/pkg/records"
 	"github.com/wehubfusion/Icarus/pkg/schema"
 	"github.com/wehubfusion/Icarus/pkg/schema/contracts"
@@ -147,9 +148,11 @@ func (n *JsonOpsNode) executeParse(input runtime.ProcessInput, cfg *Config) runt
 		return n.validationFailed(input, "parse", result.Errors)
 	}
 
-	// Unmarshal validated data to map for output (for OBJECT schemas)
-	var validatedMap map[string]interface{}
-	if err := json.Unmarshal(result.Data, &validatedMap); err != nil {
+	// Unmarshal validated data to map for output (for OBJECT schemas). Numbers are decoded
+	// exactly (jsonnum) here and in the schema processor (pkg/schema/json/processor.go), so a number
+	// a float64 would change keeps the text it arrived with.
+	validatedMap, err := decodeObject(result.Data)
+	if err != nil {
 		return runtime.ErrorOutput(NewProcessingError(
 			n.NodeId(),
 			"parse",
@@ -227,4 +230,23 @@ func (n *JsonOpsNode) parseRootArrayFrom(input runtime.ProcessInput, cfg *Config
 		return n.validationFailed(input, "parse", errs)
 	}
 	return runtime.SuccessOutput(map[string]interface{}{runtime.RootArrayKey: items})
+}
+
+// decodeObject decodes a JSON object with exact numbers (jsonnum). It accepts and refuses exactly
+// what json.Unmarshal into a map[string]interface{} does: null gives a nil map, and anything else
+// that is not an object is refused with json.Unmarshal's own error.
+func decodeObject(data []byte) (map[string]interface{}, error) {
+	var v interface{}
+	if err := jsonnum.Unmarshal(data, &v); err != nil {
+		return nil, err
+	}
+	switch m := v.(type) {
+	case map[string]interface{}:
+		return m, nil
+	case nil:
+		return nil, nil
+	default:
+		var refused map[string]interface{}
+		return nil, json.Unmarshal(data, &refused)
+	}
 }

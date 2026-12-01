@@ -1227,7 +1227,10 @@ const (
 
 // claimStaleAfter is how long a running entry may go without a write before its pod is presumed
 // dead and a redelivery may take the claim over: two missed heartbeat writes (every 30s).
-const claimStaleAfter = 60 * time.Second
+//
+// A var rather than a const so the live claim test can shorten it; nothing outside this package
+// writes it.
+var claimStaleAfter = 60 * time.Second
 
 // claimBusyNakDelay is how long a delivery that finds the unit running elsewhere waits before
 // it is redelivered. A plain Nak would come straight back and use up the delivery attempts in
@@ -1330,12 +1333,15 @@ const (
 //   - running and fresh: claimBusy, unless this process wrote it for this execution (Owner):
 //     then it is this process's own claim, whose Create reply was lost, and it is taken over.
 //
+// On claimWon it also returns the revision it wrote, which the delivery's claim handle keeps so
+// its later writes are conditional on it (claim.write).
+//
 // A non-nil error means the KV could not be used; the caller fails CLOSED on it (claimOrNak
 // naks the delivery for later), so a unit is never run twice across a KV outage (D5).
-func claimExecutionUnit(ctx context.Context, kv jetstream.KeyValue, key string, hb executionHeartbeat, now time.Time) (claimOutcome, error) {
+func claimExecutionUnit(ctx context.Context, kv jetstream.KeyValue, key string, hb executionHeartbeat, now time.Time) (claimOutcome, uint64, error) {
 	payload, err := json.Marshal(hb)
 	if err != nil {
-		return claimBusy, err
+		return claimBusy, 0, err
 	}
 	// Up to three passes: a Create or Update that loses to another writer re-reads what that writer
 	// wrote and decides again. The other write is not always a rival claim: a hand-off adds the
@@ -1344,16 +1350,16 @@ func claimExecutionUnit(ctx context.Context, kv jetstream.KeyValue, key string, 
 	for pass := 0; pass < 3; pass++ {
 		entry, err := kv.Get(ctx, key)
 		if errors.Is(err, jetstream.ErrKeyNotFound) {
-			if _, err := kv.Create(ctx, key, payload); err == nil {
-				return claimWon, nil
+			if rev, err := kv.Create(ctx, key, payload); err == nil {
+				return claimWon, rev, nil
 			} else if errors.Is(err, jetstream.ErrKeyExists) {
 				continue
 			} else {
-				return claimBusy, err
+				return claimBusy, 0, err
 			}
 		}
 		if err != nil {
-			return claimBusy, err
+			return claimBusy, 0, err
 		}
 
 		// A reflected entry (guardedHeartbeats) was not written by a runner: nothing in it is read,
@@ -1365,7 +1371,7 @@ func claimExecutionUnit(ctx context.Context, kv jetstream.KeyValue, key string, 
 		}
 		switch {
 		case !reflected && cur.State == heartbeatDone && cur.ExecutionID == hb.ExecutionID:
-			return claimDuplicate, nil
+			return claimDuplicate, 0, nil
 		case reflected,
 			cur.State == heartbeatRetrying,
 			cur.State == heartbeatQueued,
@@ -1377,18 +1383,18 @@ func claimExecutionUnit(ctx context.Context, kv jetstream.KeyValue, key string, 
 			// back off until the deliveries ran out and the unit was stranded (chaos CN-06,
 			// latency).
 			hb.Owner != "" && cur.Owner == hb.Owner && cur.ExecutionID == hb.ExecutionID:
-			if _, err := kv.Update(ctx, key, payload, entry.Revision()); err == nil {
-				return claimWon, nil
+			if rev, err := kv.Update(ctx, key, payload, entry.Revision()); err == nil {
+				return claimWon, rev, nil
 			} else if errors.Is(err, jetstream.ErrKeyExists) {
 				continue // the entry changed under us: read it again and decide on what is there now
 			} else {
-				return claimBusy, err
+				return claimBusy, 0, err
 			}
 		default:
-			return claimBusy, nil
+			return claimBusy, 0, nil
 		}
 	}
-	return claimBusy, nil
+	return claimBusy, 0, nil
 }
 
 // claimOrNak is processMessage's entry-point wrapper around claimExecutionUnit. It returns true
@@ -1397,21 +1403,25 @@ func claimExecutionUnit(ctx context.Context, kv jetstream.KeyValue, key string, 
 // nak'd or terminated and processMessage must return without calling Process. A KV that cannot
 // be used fails closed: the delivery is nak'd for later.
 //
+// With a won claim it also returns the delivery's claim handle, through which every later write
+// of the entry goes (claim.write), so a late write cannot replace a newer execution's claim. It
+// returns a nil handle when there was nothing to claim.
+//
 // Isolated as its own method (rather than inlined in processMessage) so the fail-closed and
 // lost-claim paths are testable without a real *client.Client — both would otherwise be
 // unreachable in a unit test, since a won claim falls through into Process and the real
 // ReportSuccess/ReportError machinery.
-func (r *Runner) claimOrNak(ctx context.Context, msg *message.Message, workflowID, runID, nodeID, executionID string) bool {
+func (r *Runner) claimOrNak(ctx context.Context, msg *message.Message, workflowID, runID, nodeID, executionID string) (*claim, bool) {
 	if workflowID == "" || runID == "" || nodeID == "" {
-		return true // not an execution unit of a run: there is nothing to claim
+		return nil, true // not an execution unit of a run: there is nothing to claim
 	}
 	kv := r.heartbeats(ctx)
 	if kv == nil {
 		if r.client == nil || r.client.JetStream() == nil {
-			return true // no JetStream at all (a test-only client): nothing to claim against
+			return nil, true // no JetStream at all (a test-only client): nothing to claim against
 		}
 		r.nakClaimUnavailable(msg, workflowID, runID, nodeID, errors.New("EXECUTION_HEARTBEATS bucket unavailable"))
-		return false
+		return nil, false
 	}
 	key := r.heartbeatKey(workflowID, runID, nodeID)
 	hb := executionHeartbeat{
@@ -1427,7 +1437,7 @@ func (r *Runner) claimOrNak(ctx context.Context, msg *message.Message, workflowI
 	}
 	claimCtx, cancel := context.WithTimeout(ctx, heartbeatKVTimeout)
 	defer cancel()
-	outcome, claimErr := claimExecutionUnit(claimCtx, kv, key, hb, time.Now())
+	outcome, rev, claimErr := claimExecutionUnit(claimCtx, kv, key, hb, time.Now())
 	if claimErr != nil {
 		// KV unreachable: fail CLOSED (D5). This used to process anyway, and after a partition a
 		// redelivered unit then ran alongside the original or after it had already finished: the
@@ -1440,7 +1450,7 @@ func (r *Runner) claimOrNak(ctx context.Context, msg *message.Message, workflowI
 			r.forgetHeartbeats()
 		}
 		r.nakClaimUnavailable(msg, workflowID, runID, nodeID, claimErr)
-		return false
+		return nil, false
 	}
 	switch outcome {
 	case claimDuplicate:
@@ -1454,7 +1464,7 @@ func (r *Runner) claimOrNak(ctx context.Context, msg *message.Message, workflowI
 		if err := msg.Term(); err != nil {
 			r.logger.Warn("Failed to terminate duplicate delivery", zap.Error(err))
 		}
-		return false
+		return nil, false
 	case claimBusy:
 		r.logger.Info("Execution unit is running elsewhere; redelivering later",
 			zap.String("stream", r.stream),
@@ -1466,15 +1476,21 @@ func (r *Runner) claimOrNak(ctx context.Context, msg *message.Message, workflowI
 		if err := msg.NakWithDelay(claimBusyNakDelay); err != nil {
 			r.logger.Warn("Failed to nak message after losing the claim", zap.Error(err))
 		}
-		return false
+		return nil, false
 	}
-	return true
+	return newClaim(r.heartbeats, key, executionID, rev), true
 }
 
 // setHeartbeatState writes the unit's entry with state (and retryAt for heartbeatRetrying),
 // keeping the claim this pod holds. Failures are logged: the claim and Zeus both cope with a
 // stale entry, more slowly.
-func (r *Runner) setHeartbeatState(msg *message.Message, workflowID, runID, nodeID, executionID, state string, retryAt time.Time) {
+//
+// With the delivery's claim handle the write is conditional (claim.write): if the entry now
+// belongs to another execution it is refused, logged and counted, and the entry is left as it is.
+// A refused "done" changes nothing else (the result is published and the message settled); a
+// refused "retrying" leaves the claim with the execution that holds it while this delivery naks
+// as usual. With no handle (nothing was claimed) it writes unconditionally, as before.
+func (r *Runner) setHeartbeatState(cl *claim, msg *message.Message, workflowID, runID, nodeID, executionID, state string, retryAt time.Time) {
 	if workflowID == "" || runID == "" || nodeID == "" {
 		return
 	}
@@ -1496,13 +1512,23 @@ func (r *Runner) setHeartbeatState(msg *message.Message, workflowID, runID, node
 	if !retryAt.IsZero() {
 		hb.RetryAt = retryAt.UTC().Format(time.RFC3339Nano)
 	}
-	payload, err := json.Marshal(hb)
-	if err != nil {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), heartbeatKVTimeout)
 	defer cancel()
-	if _, err := kv.Put(ctx, r.heartbeatKey(workflowID, runID, nodeID), payload); err != nil {
+	var err error
+	if cl != nil {
+		err = cl.write(ctx, hb)
+		if errors.Is(err, errClaimLost) {
+			r.claimWriteRefused(workflowID, runID, nodeID, executionID, state, err)
+			return
+		}
+	} else {
+		var payload []byte
+		if payload, err = json.Marshal(hb); err != nil {
+			return
+		}
+		_, err = kv.Put(ctx, r.heartbeatKey(workflowID, runID, nodeID), payload)
+	}
+	if err != nil {
 		r.logger.Warn("Failed to write execution heartbeat state",
 			zap.String("workflow_id", workflowID),
 			zap.String("run_id", runID),
@@ -1563,14 +1589,21 @@ func (r *Runner) willRetry(msg *message.Message, processErr error, attempt int) 
 //   - published but not acked: the unit is complete; mark it done so a redelivery is Term'd;
 //   - not published, attempts left: retry after a delay, publishing nothing;
 //   - otherwise: report one final failure.
-func (r *Runner) handleReportSuccessError(span trace.Span, msg *message.Message, workflowID, runID, nodeID, executionID, correlationID string, reportErr error, result message.Message) error {
+//
+// stopKV ends the claim's refresh; it is called immediately before each terminal claim write, so
+// the claim stays fresh while the final failure is reported. A nil stopKV is a no-op.
+func (r *Runner) handleReportSuccessError(span trace.Span, msg *message.Message, cl *claim, stopKV func(), workflowID, runID, nodeID, executionID, correlationID string, reportErr error, result message.Message) error {
+	if stopKV == nil {
+		stopKV = func() {}
+	}
 	if errors.Is(reportErr, message.ErrAckAfterPublish) {
 		r.setLocalExecution(executionID, localDone)
 		r.logger.Warn("Result published but the source message was not acked; a redelivery will be dropped as a duplicate",
 			zap.String("workflowID", workflowID),
 			zap.String("execution_id", executionID),
 			zap.Error(reportErr))
-		r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
+		stopKV()
+		r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
 		return nil
 	}
 	if icarusnats.IsTransportError(reportErr) || !r.client.IsConnected() {
@@ -1581,7 +1614,8 @@ func (r *Runner) handleReportSuccessError(span trace.Span, msg *message.Message,
 		// Keep the result: the redelivery publishes it rather than running the unit again.
 		r.keepUnpublished(executionID, result)
 		delay := retryDelay(attempt)
-		r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Now().Add(delay))
+		stopKV()
+		r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Now().Add(delay))
 		r.logger.Warn("Result not published; retrying the unit after a delay",
 			zap.String("workflowID", workflowID),
 			zap.String("execution_id", executionID),
@@ -1605,11 +1639,13 @@ func (r *Runner) handleReportSuccessError(span trace.Span, msg *message.Message,
 			zap.String("executionID", executionID),
 			zap.String("originalError", reportErr.Error()),
 			zap.Error(err))
-		r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Time{})
+		stopKV()
+		r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Time{})
 		return reportErr
 	}
+	stopKV()
 	r.setLocalExecution(executionID, localDone)
-	r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
+	r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
 	return reportErr
 }
 
@@ -1626,12 +1662,20 @@ func (r *Runner) handleReportSuccessError(span trace.Span, msg *message.Message,
 // the message would discard work that is still in progress.
 //
 // It returns two functions. stopKV ends the EXECUTION_HEARTBEATS "running" writes and is called
-// when Process returns, so a late refresh can never overwrite the unit's final state. stop ends
-// the ack-deadline extension as well, and is called once the message is settled: the deadline must
-// keep being extended while the result is reported, or a report that is slow (NATS partitioned)
-// lets the deadline lapse, the unit is redelivered while this pod is still reporting it, and it
-// runs twice. Both are idempotent.
-func (r *Runner) startAckHeartbeat(ctx context.Context, msg *message.Message, workflowID, runID, nodeID string) (stopKV func(), stop func()) {
+// once the result is reported, immediately before the unit's terminal claim write ("done" or
+// "retrying") or a hand-off, not when Process returns: the report can take minutes, and a claim
+// left without a write for claimStaleAfter is taken over by another delivery, which runs the unit
+// again while this pod is still reporting it. Once stopKV returns no refresh is in flight, so the
+// terminal write that follows cannot be overwritten by one. stop ends the ack-deadline extension
+// as well, and is called once the message is settled: the deadline must keep being extended while
+// the result is reported, or a report that is slow (NATS partitioned) lets the deadline lapse, the
+// unit is redelivered while this pod is still reporting it, and it runs twice. Both are idempotent.
+//
+// Each refresh goes through cl (claim.write), so it is refused once the entry belongs to another
+// execution; a refused refresh is logged and counted, and stops the refreshes of this delivery
+// (the unit keeps running, as after a failed write). With a nil cl (nothing was claimed) the
+// refresh writes unconditionally, as before.
+func (r *Runner) startAckHeartbeat(ctx context.Context, msg *message.Message, cl *claim, workflowID, runID, nodeID string) (stopKV func(), stop func()) {
 	if msg == nil || msg.GetJetStreamMsg() == nil {
 		return func() {}, func() {} // Core NATS or a synthesised message: nothing to extend.
 	}
@@ -1702,22 +1746,39 @@ func (r *Runner) startAckHeartbeat(ctx context.Context, msg *message.Message, wo
 					State:       heartbeatRunning,
 					Owner:       processToken,
 				}
-				payload, marshalErr := json.Marshal(hb)
-				if marshalErr != nil {
-					r.logger.Warn("Failed to marshal execution heartbeat", zap.Error(marshalErr))
-					continue
+				var payload []byte
+				if cl == nil {
+					var marshalErr error
+					if payload, marshalErr = json.Marshal(hb); marshalErr != nil {
+						r.logger.Warn("Failed to marshal execution heartbeat", zap.Error(marshalErr))
+						continue
+					}
 				}
-				// Put, not Create: the claim in processMessage already Created this key before
-				// this ticker started, so this pod owns it. Every write here is a refresh.
+				// Every write here is a refresh of the claim processMessage made before this
+				// ticker started. Through the claim handle it is conditional: it lands only while
+				// the entry is still this process's claim for this execution.
 				kvMu.Lock()
 				if kvStopped.Load() {
 					kvMu.Unlock()
 					continue
 				}
 				putCtx, putCancel := context.WithTimeout(kvCtx, heartbeatKVTimeout)
-				_, err := kv.Put(putCtx, key, payload)
+				var err error
+				if cl != nil {
+					err = cl.write(putCtx, hb)
+				} else {
+					_, err = kv.Put(putCtx, key, payload)
+				}
 				putCancel()
+				refused := errors.Is(err, errClaimLost)
+				if refused {
+					kvStopped.Store(true) // no later refresh: the claim is another execution's now
+				}
 				kvMu.Unlock()
+				if refused {
+					r.claimWriteRefused(workflowID, runID, nodeID, executionID, claimStateRefresh, err)
+					continue
+				}
 				if err != nil {
 					r.logger.Warn("Failed to write execution heartbeat; Zeus's sweeper may see this unit as stalled while it is actually running",
 						zap.String("workflow_id", workflowID),
@@ -1896,7 +1957,8 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 		}
 		return nil
 	}
-	if !r.claimOrNak(processCtx, msg, workflowID, runID, nodeID, executionID) {
+	cl, claimed := r.claimOrNak(processCtx, msg, workflowID, runID, nodeID, executionID)
+	if !claimed {
 		return nil
 	}
 	r.setLocalExecution(executionID, localRunning)
@@ -1917,20 +1979,25 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 		r.logger.Info("Publishing the kept result of an already-executed unit instead of running it again",
 			zap.String("workflowID", workflowID),
 			zap.String("execution_id", executionID))
+		// Keep the claim fresh (and the ack deadline extended) while the report runs: it can take
+		// minutes, and a claim with no write for claimStaleAfter is taken over by another delivery.
+		stopKeptKV, stopKept := r.startAckHeartbeat(processCtx, msg, cl, workflowID, runID, nodeID)
+		defer stopKept()
 		reportCtx, reportCancel := context.WithTimeout(backgroundWithSpan(span), 10*time.Minute)
 		defer reportCancel()
 		if reportErr := r.client.Messages.ReportSuccess(reportCtx, kept, msg.GetJetStreamMsg()); reportErr != nil {
-			return r.handleReportSuccessError(span, msg, workflowID, runID, nodeID, executionID, correlationID, reportErr, kept)
+			return r.handleReportSuccessError(span, msg, cl, stopKeptKV, workflowID, runID, nodeID, executionID, correlationID, reportErr, kept)
 		}
+		stopKeptKV()
 		r.setLocalExecution(executionID, localDone)
-		r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
+		r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
 		return nil
 	}
 
 	// Hold the JetStream ack deadline open for as long as Process runs. Without this, any
 	// handler slower than the server's AckWait is redelivered while it is still executing —
 	// see startAckHeartbeat.
-	stopKVHeartbeat, stopHeartbeat := r.startAckHeartbeat(processCtx, msg, workflowID, runID, nodeID)
+	stopKVHeartbeat, stopHeartbeat := r.startAckHeartbeat(processCtx, msg, cl, workflowID, runID, nodeID)
 	defer stopHeartbeat()
 
 	if r.unitObserver != nil {
@@ -1961,11 +2028,13 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 			zap.Error(handOffErr))
 		// The claim is still this process's own running entry (the queued write only follows a
 		// successful re-publish), so resume the heartbeat and run the unit here.
-		stopKVHeartbeat, stopHeartbeat = r.startAckHeartbeat(processCtx, msg, workflowID, runID, nodeID)
+		stopKVHeartbeat, stopHeartbeat = r.startAckHeartbeat(processCtx, msg, cl, workflowID, runID, nodeID)
 		defer stopHeartbeat()
 		resultMessage, processErr = r.processor.Process(withHandOff(processCtx, false, handOffCount(msg)), msg)
 	}
-	stopKVHeartbeat()
+	// The claim's refresh keeps running past this point: the report below can take minutes, and
+	// a claim with no write for claimStaleAfter is taken over by another delivery while this pod
+	// is still reporting. stopKVHeartbeat is called immediately before each terminal claim write.
 	processingTime := time.Since(start)
 	if r.unitObserver != nil {
 		r.unitObserver.UnitFinished(r.stream, time.Since(processStart), processErr, payloadBytes(resultMessage.Payload))
@@ -2041,7 +2110,8 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 		// The runner is shutting down, so the plugin was cancelled, not failed. Hand the unit
 		// back at once for another replica; only the last attempt is reported, as a failure.
 		if ctx.Err() != nil && workflowID != "" && runID != "" && msg.GetJetStreamMsg() != nil && attempt > 0 && attempt < r.attemptLimit() {
-			r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Time{})
+			stopKVHeartbeat()
+			r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Time{})
 			if nakErr := msg.Nak(); nakErr != nil {
 				r.logger.Error("Failed to nak message at shutdown; it is redelivered after the ack deadline instead",
 					zap.String("execution_id", executionID),
@@ -2054,7 +2124,8 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 		outranTimeout := processCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 		if workflowID != "" && runID != "" && !outranTimeout && r.willRetry(msg, processErr, attempt) {
 			delay := retryDelay(attempt)
-			r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Now().Add(delay))
+			stopKVHeartbeat()
+			r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Now().Add(delay))
 			r.logger.Warn("Transient failure; retrying after a delay",
 				zap.String("workflowID", workflowID),
 				zap.String("runID", runID),
@@ -2108,16 +2179,19 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 						zap.String("executionID", executionID),
 						zap.Error(retryErr))
 					// The message was nak'd; let its redelivery take the claim over at once.
-					r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Time{})
+					stopKVHeartbeat()
+					r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatRetrying, time.Time{})
 				} else {
 					r.logger.Info("Successfully reported error to JetStream on retry",
 						zap.String("workflowID", workflowID),
 						zap.String("executionID", executionID))
-					r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
+					stopKVHeartbeat()
+					r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
 				}
 				retryCancel()
 			} else {
-				r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
+				stopKVHeartbeat()
+				r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
 			}
 		} else {
 			// If we don't have workflow info, still nak the message since processing failed
@@ -2126,6 +2200,7 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 				zap.String("node_id", nodeID),
 				zap.String("jetstream_deliver_count", jetstreamDeliver),
 				zap.String("correlation_id", correlationID))
+			stopKVHeartbeat() // nothing was claimed and nothing is reported
 			if nakErr := msg.Nak(); nakErr != nil {
 				r.logger.Error("Error naking message after processing failure",
 					zap.Error(nakErr))
@@ -2202,10 +2277,11 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 		reportCtx, reportCancel := context.WithTimeout(backgroundWithSpan(span), 10*time.Minute)
 		defer reportCancel()
 		if reportErr := r.client.Messages.ReportSuccess(reportCtx, resultMessage, msg.GetJetStreamMsg()); reportErr != nil {
-			return r.handleReportSuccessError(span, msg, workflowID, runID, nodeID, executionID, correlationID, reportErr, resultMessage)
+			return r.handleReportSuccessError(span, msg, cl, stopKVHeartbeat, workflowID, runID, nodeID, executionID, correlationID, reportErr, resultMessage)
 		}
+		stopKVHeartbeat() // no refresh can be in flight after this returns (kvMu)
 		r.setLocalExecution(executionID, localDone)
-		r.setHeartbeatState(msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
+		r.setHeartbeatState(cl, msg, workflowID, runID, nodeID, executionID, heartbeatDone, time.Time{})
 	} else {
 		// If we don't have workflow info, still ack the message since processing succeeded
 		r.logger.Warn("Runner: processed message success without workflow/run_id — direct Ack (no result publish to Zeus)",
@@ -2213,6 +2289,7 @@ func (r *Runner) processMessage(ctx context.Context, msg *message.Message) error
 			zap.String("correlation_id", correlationID),
 			zap.String("execution_id", executionID),
 			zap.String("node_id", nodeID))
+		stopKVHeartbeat() // nothing was claimed and nothing is reported
 		if ackErr := msg.Ack(); ackErr != nil {
 			r.logger.Error("Error acking message after successful processing",
 				zap.Error(ackErr))

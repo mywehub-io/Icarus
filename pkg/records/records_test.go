@@ -3,6 +3,7 @@ package records
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -68,7 +69,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(out) != 3 || out[0].(map[string]interface{})["name"] != "a\nb" ||
-		out[1].(map[string]interface{})["big"] != int64(9007199254740993) || out[2] != "scalar" {
+		out[1].(map[string]interface{})["big"] != json.Number("9007199254740993") || out[2] != "scalar" {
 		t.Fatalf("round trip %#v", out)
 	}
 }
@@ -107,5 +108,34 @@ func TestSliceReader(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatal(n)
+	}
+}
+
+// A record line with numbers a float64 would change reads back as the same text: the big integer
+// and the long decimal marshal back byte for byte, and ordinary numbers stay float64.
+func TestRecordNumbersRoundTripExactly(t *testing.T) {
+	line := `{"big":9007199254740993,"bigger":123456789012345678901234567890,"price":7.50,` +
+		`"tiny":0.1000000000000000055511,"n":42,"half":0.5,"list":[1,9007199254740993]}`
+	r := NewReader(io.NopCloser(strings.NewReader(line + "\n")))
+	v, err := r.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := v.(map[string]interface{})
+	if _, ok := m["n"].(float64); !ok {
+		t.Fatalf("42 read as %T, want float64", m["n"])
+	}
+	if m["big"] != json.Number("9007199254740993") || m["price"] != json.Number("7.50") {
+		t.Fatalf("inexact numbers not kept as text: %#v", m)
+	}
+	got, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// json.Marshal sorts map keys, so want lists the same values in key order.
+	want := `{"big":9007199254740993,"bigger":123456789012345678901234567890,"half":0.5,` +
+		`"list":[1,9007199254740993],"n":42,"price":7.50,"tiny":0.1000000000000000055511}`
+	if string(got) != want {
+		t.Fatalf("round trip\n got %s\nwant %s", got, want)
 	}
 }

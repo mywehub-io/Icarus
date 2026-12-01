@@ -7,6 +7,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 )
 
 // Reader gives addressed access to an archive over anything implementing io.ReaderAt.
@@ -205,8 +207,10 @@ func (a *Reader) Flat(keys []string) (map[string]interface{}, error) {
 		if err != nil {
 			return nil, fmt.Errorf("archive: read entry %q: %w", key, err)
 		}
+		// Numbers are decoded exactly (jsonnum): a value a float64 would change stays a
+		// json.Number holding the bytes that were written.
 		var v interface{}
-		if err := json.Unmarshal(body, &v); err != nil {
+		if err := jsonnum.Unmarshal(body, &v); err != nil {
 			return nil, fmt.Errorf("archive: entry %q is not valid JSON: %w", key, err)
 		}
 		out[key] = v

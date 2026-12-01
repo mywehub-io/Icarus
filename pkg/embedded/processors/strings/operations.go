@@ -3,6 +3,7 @@ package strings
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/wehubfusion/Icarus/pkg/embedded/processors/internal/compiled"
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 )
 
 func executeAction(nodeID string, itemIndex int, action string, params map[string]interface{}, input map[string]interface{}) (interface{}, error) {
@@ -392,6 +394,11 @@ func getInt(m map[string]interface{}, key string, defaultValue int) int {
 			return int(val)
 		case int64:
 			return int(val)
+		case json.Number:
+			// A number read exactly (jsonnum) counts as the float64 it equals.
+			if f, ok := jsonnum.Float64(val); ok {
+				return int(f)
+			}
 		}
 	}
 	return defaultValue

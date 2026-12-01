@@ -305,7 +305,7 @@ func TestClaim_ReflectedEntryIsTakenOver(t *testing.T) {
 			base.seed(t, testHeartbeatKey, executionHeartbeat{ExecutionID: "exec1", State: state, Owner: "attacker"}, time.Now())
 			kv := &reflectingKV{fakeHeartbeatKV: base, forged: map[string]bool{testHeartbeatKey: true}}
 			hb := executionHeartbeat{ExecutionID: "exec1", State: heartbeatRunning, Owner: processToken}
-			outcome, err := claimExecutionUnit(context.Background(), kv, testHeartbeatKey, hb, time.Now())
+			outcome, _, err := claimExecutionUnit(context.Background(), kv, testHeartbeatKey, hb, time.Now())
 			if err != nil || outcome != claimWon {
 				t.Fatalf("outcome %v, err %v; want claimWon", outcome, err)
 			}

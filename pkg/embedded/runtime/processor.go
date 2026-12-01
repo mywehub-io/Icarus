@@ -183,6 +183,16 @@ func (p *EmbeddedProcessor) ProcessEmbeddedNodes(
 		Field{Key: "embedded_count", Value: len(unit.EmbeddedNodes)},
 	)
 
+	// The parent's own output, before any of the paths below flattens it (processSingleObject,
+	// processWithConcurrency, flattenParentOnly): an ambiguous field name is logged and counted, and
+	// the output is unchanged (step 1.7).
+	ReportAmbiguousOutputKeys(p.logger, AmbiguousOutputKey{
+		WorkflowID: unit.WorkflowId,
+		RunID:      unit.RunId,
+		NodeID:     unit.NodeId,
+		PluginType: unit.PluginType,
+	}, parentOutput)
+
 	// Invariant: callers (plugins) must handle len(EmbeddedNodes)==0 themselves and never
 	// invoke ProcessEmbeddedNodes in that case. Reaching here indicates a contract violation.
 	if len(unit.EmbeddedNodes) == 0 {

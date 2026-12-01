@@ -387,7 +387,7 @@ func TestStartAckHeartbeat_StopDoesNotWaitOnHungKVWrite(t *testing.T) {
 
 	kv := &hangingKV{fakeHeartbeatKV: &fakeHeartbeatKV{}, putStarted: make(chan struct{})}
 	msg := buildMessageFor(t, &heartbeatMsg{})
-	_, stop := newHeartbeatRunnerWithKV(kv).startAckHeartbeat(context.Background(), msg, "wf1", "run1", "node1")
+	_, stop := newHeartbeatRunnerWithKV(kv).startAckHeartbeat(context.Background(), msg, nil, "wf1", "run1", "node1")
 
 	select {
 	case <-kv.putStarted:
@@ -414,7 +414,8 @@ func TestClaimOrNak_HungKV_FailsClosedAfterTimeout(t *testing.T) {
 	msg := buildMessageFor(t, &heartbeatMsg{})
 	done := make(chan bool, 1)
 	go func() {
-		done <- newHeartbeatRunnerWithKV(kv).claimOrNak(context.Background(), msg, "wf1", "run1", "node1", "exec1")
+		_, ok := newHeartbeatRunnerWithKV(kv).claimOrNak(context.Background(), msg, "wf1", "run1", "node1", "exec1")
+		done <- ok
 	}()
 	select {
 	case proceed := <-done:

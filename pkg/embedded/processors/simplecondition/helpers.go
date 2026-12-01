@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 )
 
 // getValueFromPath extracts a value from a map using dot notation path.
@@ -39,6 +41,15 @@ func toFloat64(value interface{}) (float64, error) {
 		return float64(v), nil
 	case int64:
 		return float64(v), nil
+	case json.Number:
+		// A number read exactly (jsonnum) compares as the float64 it equals, as it did when the
+		// reader rounded it.
+		f, ok := jsonnum.Float64(v)
+		if !ok {
+			// The text is not echoed: it is node input.
+			return 0, fmt.Errorf("cannot convert number of length %d to float64", len(v))
+		}
+		return f, nil
 	case string:
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
@@ -65,6 +76,13 @@ func toString(value interface{}) string {
 		return strconv.Itoa(v)
 	case int64:
 		return strconv.FormatInt(v, 10)
+	case json.Number:
+		// Formatted as the float64 it equals, so an equality or text compare gives the result
+		// it gave when the reader decoded this number as a float64.
+		if f, ok := jsonnum.Float64(v); ok {
+			return strconv.FormatFloat(f, 'f', -1, 64)
+		}
+		return string(v)
 	case bool:
 		return strconv.FormatBool(v)
 	default:
@@ -118,6 +136,9 @@ func isEmpty(value interface{}) bool {
 		return v == 0
 	case int64:
 		return v == 0
+	case json.Number:
+		f, ok := jsonnum.Float64(v)
+		return ok && f == 0
 	case bool:
 		return !v
 	case []interface{}:

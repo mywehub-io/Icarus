@@ -11,6 +11,8 @@ import (
 	"github.com/wehubfusion/Icarus/pkg/schema"
 	"github.com/wehubfusion/Icarus/pkg/schema/contracts"
 	schemajson "github.com/wehubfusion/Icarus/pkg/schema/json"
+
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 )
 
 var (
@@ -33,8 +35,14 @@ func jsonArraySource(dec *json.Decoder) (itemSource, error) {
 	}
 	return func() (interface{}, bool, error) {
 		if dec.More() {
+			// Each item is decoded exactly (jsonnum): a number a float64 would change stays a
+			// json.Number with its text. A refused item is refused with json.Unmarshal's error.
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return nil, false, fmt.Errorf("invalid input JSON: %w", err)
+			}
 			var item interface{}
-			if err := dec.Decode(&item); err != nil {
+			if err := jsonnum.Unmarshal(raw, &item); err != nil {
 				return nil, false, fmt.Errorf("invalid input JSON: %w", err)
 			}
 			return item, true, nil
@@ -133,8 +141,12 @@ func streamItems(src itemSource, s *schema.Schema, cfg *Config, byteDefault sche
 		pw.CloseWithError(err)
 	}()
 
-	result, err := streamValidator.ValidateStream(json.NewDecoder(pr), s, schemajson.StreamOptions{
-		OnItem: func(item interface{}, _ int64) error { return emit(item) },
+	// UseNumber: the validator checks each number as the float64 it equals, and the item it hands
+	// back keeps the exact text (jsonnum.Normalise), as the source decoded it.
+	vdec := json.NewDecoder(pr)
+	vdec.UseNumber()
+	result, err := streamValidator.ValidateStream(vdec, s, schemajson.StreamOptions{
+		OnItem: func(item interface{}, _ int64) error { return emit(jsonnum.Normalise(item)) },
 	})
 	pr.CloseWithError(errStopFeeding)
 	<-done

@@ -10,6 +10,7 @@ import (
 
 	"github.com/wehubfusion/Icarus/pkg/embedded/runtime"
 	"github.com/wehubfusion/Icarus/pkg/fileref"
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 	"github.com/wehubfusion/Icarus/pkg/records"
 	"github.com/wehubfusion/Icarus/pkg/schema"
 	"github.com/wehubfusion/Icarus/pkg/schema/contracts"
@@ -124,8 +125,9 @@ func (n *JsonOpsNode) executeProduce(input runtime.ProcessInput, cfg *Config) ru
 
 	// Pretty print if requested
 	if cfg.Pretty {
+		// Numbers are decoded exactly (jsonnum), so indenting rewrites none of them.
 		var prettyData interface{}
-		if err := json.Unmarshal(processedJSON, &prettyData); err != nil {
+		if err := jsonnum.Unmarshal(processedJSON, &prettyData); err != nil {
 			return runtime.ErrorOutput(NewProcessingError(
 				n.NodeId(),
 				"produce",

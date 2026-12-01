@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"encoding/json"
+
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 )
 
 // BaseNode provides common functionality for embedded nodes.
@@ -106,6 +108,10 @@ func (n *BaseNode) GetConfigInt(key string) int {
 		return int(v)
 	case int32:
 		return int(v)
+	case json.Number:
+		if f, ok := jsonnum.Float64(v); ok {
+			return int(f)
+		}
 	}
 	return 0
 }
@@ -121,6 +127,10 @@ func (n *BaseNode) GetConfigIntWithDefault(key string, defaultVal int) int {
 		return int(v)
 	case int32:
 		return int(v)
+	case json.Number:
+		if f, ok := jsonnum.Float64(v); ok {
+			return int(f)
+		}
 	}
 	return defaultVal
 }
@@ -136,6 +146,10 @@ func (n *BaseNode) GetConfigFloat(key string) float64 {
 		return float64(v)
 	case int64:
 		return float64(v)
+	case json.Number:
+		if f, ok := jsonnum.Float64(v); ok {
+			return f
+		}
 	}
 	return 0
 }
@@ -151,6 +165,10 @@ func (n *BaseNode) GetConfigFloatWithDefault(key string, defaultVal float64) flo
 		return float64(v)
 	case int64:
 		return float64(v)
+	case json.Number:
+		if f, ok := jsonnum.Float64(v); ok {
+			return f
+		}
 	}
 	return defaultVal
 }

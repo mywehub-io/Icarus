@@ -16,6 +16,7 @@ import (
 
 	"github.com/wehubfusion/Icarus/pkg/fileref"
 	"github.com/wehubfusion/Icarus/pkg/filestore"
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 )
 
 // MaxLineBytes bounds one record. A line longer than this is an error, not an allocation.
@@ -133,7 +134,9 @@ func (r *lineReader) Next() (interface{}, error) {
 		if err := dec.Decode(&v); err != nil {
 			return nil, fmt.Errorf("records: line %d: %w", r.line, err)
 		}
-		return normaliseNumbers(v), nil
+		// A number a float64 would change stays a json.Number with the text that was written
+		// (jsonnum); every other number is a float64, as encoding/json gives it.
+		return jsonnum.Normalise(v), nil
 	}
 	if err := r.sc.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
@@ -145,31 +148,6 @@ func (r *lineReader) Next() (interface{}, error) {
 }
 
 func (r *lineReader) Close() error { return r.rc.Close() }
-
-// normaliseNumbers turns json.Number into float64, as encoding/json would have, except where the
-// value is an integer too large for a float64 to hold exactly: that stays an int64.
-func normaliseNumbers(v interface{}) interface{} {
-	switch t := v.(type) {
-	case json.Number:
-		if i, err := t.Int64(); err == nil && (i > 1<<53 || i < -(1<<53)) {
-			return i
-		}
-		f, _ := t.Float64()
-		return f
-	case map[string]interface{}:
-		for k, x := range t {
-			t[k] = normaliseNumbers(x)
-		}
-		return t
-	case []interface{}:
-		for i, x := range t {
-			t[i] = normaliseNumbers(x)
-		}
-		return t
-	default:
-		return v
-	}
-}
 
 // SliceReader serves an in-memory array as a Reader, so a consumer handles a records file and an
 // inline array with one code path.

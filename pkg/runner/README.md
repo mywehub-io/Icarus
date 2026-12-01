@@ -134,6 +134,34 @@ Before running a unit the runner claims it in the `EXECUTION_HEARTBEATS` KV buck
 
 While running, the entry is refreshed every 30 s. A KV error fails open: the unit runs.
 
+### Who may write the entry
+
+A delivery that wins the claim keeps a claim handle with the revision it wrote
+(`pkg/runner/claim.go`). Every later write of the entry by that delivery goes through the handle
+and lands only while the entry is still this process's claim for this execution:
+
+| Write | When | If the entry belongs to another execution |
+|---|---|---|
+| `running` refresh | Every 30 s, from the claim until the result is reported | Refused; this delivery's refreshes stop, the unit keeps running |
+| `retrying` | A transient failure, or a result that could not be published, with attempts left | Refused; the delivery naks as usual and the claim stays with the other execution |
+| `done` | The result (success or final failure) is published | Refused; nothing else changes, the result is already published |
+| `queued` | A hand-off (`markQueued`, `setQueuedSeq`, `restoreRunning`) | Not written (these were already conditional) |
+
+The handle writes with `Update` on the revision it wrote last, one round trip as a plain `Put`
+was. When the revision has moved it reads the entry: an absent entry is created again, an entry
+this process wrote for this execution through another path (a hand-off) or a reflected entry is
+updated on the revision read, and anything else is refused. A refused write is logged once at Warn,
+`Claim write refused: the unit's claim belongs to another execution`, with `workflow_id`, `run_id`,
+`node_id`, `execution_id`, `state` and `holder_execution_id`, and counted through the
+`UnitObserver` when it also implements `ClaimObserver` (`ClaimWriteRefused(runner, state)`, state
+`done`, `retrying` or `refresh`).
+
+The refresh keeps running after `Process` returns, while the result is reported (a report can take
+up to 10 minutes). It stops immediately before the terminal write (`done` or `retrying`) or a
+hand-off, so no refresh is in flight when that write is made. A claim with no write for 60 s is
+taken over by another delivery; before this, a slow report let a second pod run the unit while
+this one was still reporting it.
+
 ## `ProcessFailureObserver`
 
 ```go

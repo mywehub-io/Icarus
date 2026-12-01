@@ -48,6 +48,41 @@ type SubflowProcessor struct {
 	// rather than for every item (raw payloads phase 16). Read only after construction.
 	rawConfigs  map[string]json.RawMessage
 	skippedNode map[string]string
+
+	// ambiguousSeen holds "<nodeId> <field path>" for each ambiguous output key already reported, so
+	// a node run once per item reports a name once per unit, not once per item (step 1.7).
+	ambiguousMu   sync.Mutex
+	ambiguousSeen map[string]bool
+}
+
+// reportAmbiguousOutputKeys logs and counts each ambiguous field name in an embedded node's output
+// that this unit has not reported for that node yet. The output and the node's result are unchanged:
+// on today's engine the name is still split by FlattenMap, and the run carries on (Q11).
+func (sp *SubflowProcessor) reportAmbiguousOutputKeys(config EmbeddedNodeConfig, data map[string]interface{}) {
+	found := FindAmbiguousKeys(data)
+	if len(found) == 0 {
+		return
+	}
+	sp.ambiguousMu.Lock()
+	if sp.ambiguousSeen == nil {
+		sp.ambiguousSeen = map[string]bool{}
+	}
+	fresh := found[:0]
+	for _, f := range found {
+		k := config.NodeId + " " + f.Path
+		if sp.ambiguousSeen[k] {
+			continue
+		}
+		sp.ambiguousSeen[k] = true
+		fresh = append(fresh, f)
+	}
+	sp.ambiguousMu.Unlock()
+	reportOutputKeyFindings(sp.logger, AmbiguousOutputKey{
+		WorkflowID: sp.workflowID,
+		RunID:      sp.runID,
+		NodeID:     config.NodeId,
+		PluginType: config.PluginType,
+	}, fresh)
 }
 
 // Reasons recorded by recordSkipped. A node skipped for one of these was considered and deliberately
@@ -1358,6 +1393,8 @@ func (sp *SubflowProcessor) processDepthLevelParallel(
 
 		config := sp.nodeConfigs[result.nodeIndex]
 
+		sp.reportAmbiguousOutputKeys(config, result.output)
+
 		// Store output for downstream nodes
 		store.SetSingleOutput(config.NodeId, result.output)
 
@@ -1490,6 +1527,7 @@ func (sp *SubflowProcessor) processSingleNodeAtDepth(
 	}
 
 	sp.metrics.RecordProcessed(dur)
+	sp.reportAmbiguousOutputKeys(config, out.Data)
 
 	if sp.lifecycleEmitter != nil && sp.clientID != "" && sp.workflowID != "" && sp.runID != "" && out.Data != nil {
 		if iter != nil && sp.iterIOAccumulator != nil {

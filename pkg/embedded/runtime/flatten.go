@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/wehubfusion/Icarus/pkg/fileref"
 )
@@ -72,6 +74,151 @@ func FlattenMap(data map[string]interface{}, nodeId, basePath string) map[string
 	}
 
 	return result
+}
+
+// IsAmbiguousFieldName reports whether a field name cannot be told apart from nesting in a path
+// (contract §11.2): it contains "/", "[" or "]", starts with "$", or is empty. FlattenMap joins keys
+// with "/" unescaped and readers split on "/" and parse "[n]", so such a name collides with a nested
+// field, an index or the root key "<nodeId>-/".
+func IsAmbiguousFieldName(name string) bool {
+	return name == "" || strings.HasPrefix(name, "$") || strings.ContainsAny(name, "/[]")
+}
+
+// OutputKeyFinding is one ambiguous field name in a node's output.
+type OutputKeyFinding struct {
+	// Path is the field's location in today's written form: field names joined by "/", with "//"
+	// for a step inside list items, so {"rows":[{"a/b":1}]} gives "/rows//a/b". The name is written
+	// as it is, which is the point: the path cannot be read back unambiguously.
+	Path string
+	// Name is the ambiguous field name itself.
+	Name string
+}
+
+// FindAmbiguousKeys walks data like FlattenMap does, and also into list items, and returns every
+// ambiguous field name (IsAmbiguousFieldName) with its path, sorted by path then name. A file
+// reference is one value and is not descended into. A name found at the same written path more than
+// once (the same field in many list items) is returned once. The root-array key RootArrayKey at the
+// top level is the runtime's own (JSON Parse writes a root list under it) and is not reported; its
+// items are walked as the root list, "//field".
+//
+// The values are never read beyond their type: a finding carries the name and path only.
+func FindAmbiguousKeys(data map[string]interface{}) []OutputKeyFinding {
+	if len(data) == 0 {
+		return nil
+	}
+	var found []OutputKeyFinding
+	var seen map[string]bool // made on the first finding: a clean output allocates nothing for it
+	add := func(path, name string) {
+		if seen[path] {
+			return
+		}
+		if seen == nil {
+			seen = map[string]bool{}
+		}
+		seen[path] = true
+		found = append(found, OutputKeyFinding{Path: path, Name: name})
+	}
+	var walkValue func(path string, v interface{})
+	walkMap := func(base string, m map[string]interface{}, root bool) {
+		for key, value := range m {
+			if root && key == RootArrayKey {
+				if items, ok := value.([]interface{}); ok {
+					walkValue("", items)
+					continue
+				}
+			}
+			path := base + "/" + key
+			if IsAmbiguousFieldName(key) {
+				add(path, key)
+			}
+			walkValue(path, value)
+		}
+	}
+	walkValue = func(path string, v interface{}) {
+		switch val := v.(type) {
+		case map[string]interface{}:
+			if fileref.IsRef(val) {
+				return
+			}
+			walkMap(path, val, false)
+		case []interface{}:
+			// Each item's fields are written after an empty step: "/rows//field".
+			itemPath := path + "/"
+			for _, item := range val {
+				walkValue(itemPath, item)
+			}
+		}
+	}
+	walkMap("", data, true)
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].Path != found[j].Path {
+			return found[i].Path < found[j].Path
+		}
+		return found[i].Name < found[j].Name
+	})
+	return found
+}
+
+// AmbiguousOutputKey is what the runtime reports for one ambiguous field name in a node's output.
+// It carries identifiers and the path only, never a value.
+type AmbiguousOutputKey struct {
+	WorkflowID string
+	RunID      string
+	NodeID     string
+	PluginType string
+	FieldPath  string
+}
+
+// LogOutputKeyAmbiguous is the exact log message for an ambiguous output key (contract §13.3).
+const LogOutputKeyAmbiguous = "output key ambiguous"
+
+var ambiguousOutputKeyHook atomic.Pointer[func(AmbiguousOutputKey)]
+
+// SetAmbiguousOutputKeyHook installs fn, called once for each ambiguous output key the runtime
+// reports, so a host can count it (Elysium's olympus_elysium_output_key_ambiguous_total, labelled
+// by plugin type). nil removes the hook. It is process wide and safe to call at any time.
+func SetAmbiguousOutputKeyHook(fn func(AmbiguousOutputKey)) {
+	if fn == nil {
+		ambiguousOutputKeyHook.Store(nil)
+		return
+	}
+	ambiguousOutputKeyHook.Store(&fn)
+}
+
+// ReportAmbiguousOutputKeys finds the ambiguous field names in a node's output (FindAmbiguousKeys)
+// and, for each, logs LogOutputKeyAmbiguous at warn level and calls the hook. The output is not
+// changed and nothing fails: on today's engine FlattenMap still splits such a name, and this only
+// makes it visible (phase 1 step 1.7, Q11). It returns the findings reported. The fields logged are
+// workflow_id, run_id, node_id, plugin and field_path; never the value.
+func ReportAmbiguousOutputKeys(logger Logger, key AmbiguousOutputKey, data map[string]interface{}) []OutputKeyFinding {
+	found := FindAmbiguousKeys(data)
+	reportOutputKeyFindings(logger, key, found)
+	return found
+}
+
+// reportOutputKeyFindings logs and hooks each finding, as ReportAmbiguousOutputKeys describes.
+func reportOutputKeyFindings(logger Logger, key AmbiguousOutputKey, found []OutputKeyFinding) {
+	if len(found) == 0 {
+		return
+	}
+	if logger == nil {
+		logger = &NoOpLogger{}
+	}
+	hook := ambiguousOutputKeyHook.Load()
+	for _, f := range found {
+		logger.Warn(LogOutputKeyAmbiguous,
+			Field{Key: "workflow_id", Value: key.WorkflowID},
+			Field{Key: "run_id", Value: key.RunID},
+			Field{Key: "node_id", Value: key.NodeID},
+			Field{Key: "plugin", Value: key.PluginType},
+			Field{Key: "field_path", Value: f.Path},
+		)
+		if hook != nil {
+			k := key
+			k.FieldPath = f.Path
+			(*hook)(k)
+		}
+	}
 }
 
 // UnflattenMap reconstructs the original structure from flattened keys.

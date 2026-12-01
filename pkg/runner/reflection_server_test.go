@@ -223,7 +223,7 @@ func TestServer_ReflectedHeartbeatIsNoClaim(t *testing.T) {
 	}
 
 	hb := executionHeartbeat{ExecutionID: "exec1", State: heartbeatRunning, Owner: processToken}
-	outcome, err := claimExecutionUnit(ctx, guarded, key, hb, time.Now())
+	outcome, _, err := claimExecutionUnit(ctx, guarded, key, hb, time.Now())
 	if err != nil || outcome != claimWon {
 		t.Fatalf("claim over the forgery: %v, %v; want claimWon", outcome, err)
 	}

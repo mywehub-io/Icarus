@@ -13,6 +13,11 @@
 // the blob, so a range within the entry is a range within the blob and a consumer can
 // fetch one field without moving the rest. Deflate would forfeit that, since a deflate
 // stream cannot be seeked into.
+//
+// Numbers are read exactly. Reader.Flat decodes each value with jsonnum.Unmarshal, so a number
+// is a float64 only when the float64 marshals back to the text that was written; any other
+// number (9007199254740993, 7.50, 0.1000000000000000055511) is a json.Number holding that text.
+// Marshalling a value Flat returned gives back the entry's bytes for every number.
 package archive
 
 import (
