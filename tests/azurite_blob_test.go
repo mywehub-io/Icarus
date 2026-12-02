@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,8 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wehubfusion/Icarus/pkg/message"
-	"github.com/wehubfusion/Icarus/pkg/resolver"
 	"github.com/wehubfusion/Icarus/pkg/storage"
 	"go.uber.org/zap"
 )
@@ -280,95 +277,6 @@ func TestAzuriteConcurrentFirstUploadsAreSafe(t *testing.T) {
 			t.Fatalf("concurrent upload %d failed: %v", i, err)
 		}
 	}
-}
-
-// The whole change end to end against real storage: a node result written through the
-// resolver becomes an archive, and a downstream unit mapping two named fields out of it
-// resolves the same values while moving a fraction of the blob.
-//
-// This is the acceptance test the design exists for. The in-memory tests prove the format
-// and the fetch planner; only this proves they survive a real upload, a real central
-// directory read and real ranged GETs.
-func TestAzuriteResultArchiveRoundTripThroughTheResolver(t *testing.T) {
-	client, _ := newAzuriteClient(t)
-	ctx := context.Background()
-
-	// Shape A: a few named fields beside one large value nothing downstream reads.
-	doc := map[string]interface{}{
-		"up-/name":       "david",
-		"up-/meta/count": 2,
-		"up-/rows":       []interface{}{map[string]interface{}{"name": "a"}, map[string]interface{}{"name": "b"}},
-		"up-/payload":    strings.Repeat("A", 4<<20),
-	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-
-	svc := resolver.NewService(client)
-
-	res, err := svc.CreateResult(ctx, raw, resolver.ResultMeta{
-		WorkflowID:  "wf1",
-		RunID:       "run1",
-		NodeID:      "up",
-		ExecutionID: "exec1",
-	})
-	if err != nil {
-		t.Fatalf("CreateResult: %v", err)
-	}
-	if res.BlobReference == nil {
-		t.Fatal("result did not go to blob")
-	}
-	if !strings.HasSuffix(res.BlobReference.URL, ".zip") {
-		t.Fatalf("result blob is %q, want an archive", res.BlobReference.URL)
-	}
-
-	// A downstream unit reading two named fields and the array's name column.
-	mappings := []message.FieldMapping{
-		{SourceNodeID: "up", SourceEndpoint: "/name", DestinationEndpoints: []string{"/name"}},
-		{SourceNodeID: "up", SourceEndpoint: "/meta/count", DestinationEndpoints: []string{"/count"}},
-		{SourceNodeID: "up", SourceEndpoint: "/rows//name", DestinationEndpoints: []string{"/names"}},
-	}
-
-	graph := resolver.NewConsumerGraph()
-	graph.AddRequiredFile("exec1", res.BlobReference.URL, "", []string{"up"})
-
-	out, err := svc.ResolveMappedInputWithConsumerGraph(ctx, nil, &resolver.FieldMappingParams{
-		FieldMappings: mappings,
-		ConsumerGraph: graph,
-	}, graph)
-	if err != nil {
-		t.Fatalf("resolve through consumer graph: %v", err)
-	}
-
-	// A "//" mapping whose destinations are all simple paths fans the result out into one
-	// object per collection element, carrying the scalar mappings alongside. That shape is
-	// existing buildInputFromMappings behaviour and none of this change touches it, so the
-	// assertion is on the values rather than on the container they arrive in.
-	if !json.Valid(out) {
-		t.Fatalf("resolved input is not valid JSON: %s", truncateFor(out, 300))
-	}
-	for _, want := range []string{`"name":"david"`, `"count":2`, `"names":"a"`, `"names":"b"`} {
-		if !bytes.Contains(out, []byte(want)) {
-			t.Fatalf("resolved input is missing %s\nfull: %s", want, truncateFor(out, 600))
-		}
-	}
-
-	// The point of the whole exercise: the 4MB value no mapping asked for must not appear
-	// in the plugin's input, and must never have been fetched to get there.
-	if bytes.Contains(out, []byte(strings.Repeat("A", 1024))) {
-		t.Fatal("the unread 4MB value leaked into the resolved input")
-	}
-	if len(out) > 64*1024 {
-		t.Fatalf("resolved input is %d bytes for four small fields; the large value was pulled in", len(out))
-	}
-}
-
-func truncateFor(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	return string(b[:n]) + "…"
 }
 
 // The thesis of the whole change, end to end against a real storage API: write an

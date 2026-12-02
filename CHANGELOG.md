@@ -13,6 +13,26 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Removed: the execution packages moved into Elysium
+
+- `public:` **Breaking.** `pkg/embedded` (the runtime and every embedded processor), `pkg/runner` (with
+  `pkg/runner/argus`), `pkg/client`, `pkg/resolver` and `pkg/records`, with `internal/nats`,
+  `internal/tracing`, `examples/runner` and `examples/runner-with-tracing`, are removed. They live in Olympus
+  under `elysium/internal/{engine,nodes/embedded,transport,resolve/resolver,records}`, unchanged apart from
+  import paths. **v0.40.0 is the last tag that has them**; a module pinned to it keeps building.
+- `public:` Zeus reads a unit's flat output through `pkg/execspec/flatoutput` (below), not the resolver.
+- `internal:` goja, Argus and the OTLP trace exporter are no longer requirements of the module. The
+  conformance tests of the moved packages (`tests/{client,error,integration,message_service,message,runner,
+  nats_mock,tracing}_test.go`, `tests/embedded_helpers.go`) moved with them; `tests/azurite_blob_test.go` keeps
+  its storage tests and loses only the resolver round trip.
+
+### Added: `execspec/flatoutput`
+
+- `internal:` New package `pkg/execspec/flatoutput` (`ExtractNodeData`, `PriorOutputsFromFlat`): the
+  reader of the flat unit output format, moved unchanged out of `pkg/resolver`, whose
+  `ExtractNodeDataFromFlatOutput` and `BuildPriorUnitOutputsFromFlat` keep their signatures and call it.
+  Zeus reads event values through it once the resolver moves to Elysium.
+
 ### Changed: numbers are read exactly
 
 - `public:` New package `jsonnum`: `Unmarshal`, `Normalise` and `Float64`. A decoded JSON number is a
