@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,13 +25,12 @@ const (
 
 // streamingClient has no overall timeout; dial, TLS and the response headers are still bounded,
 // and idleReader bounds the body. Every dial passes the egress policy (egress.go), and every
-// redirect passes redirectPolicy (connection.go).
-func streamingClient(connHeaders []string, hadBody bool) *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.ResponseHeaderTimeout = responseHeaderTimeout
-	// http.DefaultTransport's dialer, plus the policy.
-	t.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: guardDial}).DialContext
-	return &http.Client{Transport: t, CheckRedirect: redirectPolicy(connHeaders, hadBody)}
+// redirect passes redirectPolicy (connection.go). Every exchange is a span (tracing.go).
+//
+// The client is per request (its redirect rules are), and its transport is the process-wide pool
+// (pool.go), so calls reuse connections instead of a new TCP and TLS connection each.
+func streamingClient(nodeID string, connHeaders []string, hadBody bool) *http.Client {
+	return &http.Client{Transport: traced(sharedRequestTransport(), nodeID, false), CheckRedirect: redirectPolicy(connHeaders, hadBody)}
 }
 
 // idleReader cancels its context when no Read returns for idle, so a stalled peer fails the
@@ -178,7 +176,7 @@ func (n *HTTPClientNode) send(ctx context.Context, cancel context.CancelFunc, in
 		done()
 		return fail(err)
 	}
-	client := streamingClient(connHeaders, req.Body != nil && req.Body != http.NoBody)
+	client := streamingClient(n.NodeId(), connHeaders, req.Body != nil && req.Body != http.NoBody)
 	resp, err = client.Do(req)
 	if err != nil {
 		done()

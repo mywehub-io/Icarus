@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -224,12 +223,10 @@ func applyOAuth(ctx context.Context, nodeID, connectionID string, req *http.Requ
 }
 
 // tokenClient signs in: the egress policy on every dial, no redirects (a redirect would carry the
-// password elsewhere, or turn the POST into a GET), and a bound on the whole exchange.
-func tokenClient() *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.ResponseHeaderTimeout = tokenTimeout
-	t.DialContext = (&net.Dialer{Timeout: tokenTimeout, KeepAlive: 30 * time.Second, Control: guardDial}).DialContext
-	return &http.Client{Transport: t, Timeout: tokenTimeout,
+// password elsewhere, or turn the POST into a GET), and a bound on the whole exchange. The exchange
+// is a span marked httpclient.oauth2_token (tracing.go); the token URL is not recorded.
+func tokenClient(nodeID string) *http.Client {
+	return &http.Client{Transport: traced(sharedTokenTransport(), nodeID, true), Timeout: tokenTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
@@ -254,7 +251,7 @@ func fetchToken(ctx context.Context, nodeID string, s oauthSettings) (string, ti
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := tokenClient().Do(req)
+	resp, err := tokenClient(nodeID).Do(req)
 	if err != nil {
 		var egress *EgressError
 		if errors.As(err, &egress) {
