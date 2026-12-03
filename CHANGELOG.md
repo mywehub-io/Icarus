@@ -13,6 +13,16 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: service-account passports
+
+- `public:` `pkg/passport` reads a request passport's `actor` claim: `person` (the default, so
+  passports issued without it read as before) or `service_account`, an organisation's service
+  account signed in with an app-only Entra token. `Identity.Actor` holds it, and `Identity.AppOnly`
+  is true for a service account, as it is for an Entra app-only token. An unknown actor, or an
+  actor on a job or maintenance passport, is refused (`ErrMalformed`). A service on an older
+  version ignores the claim and reads a service account as a person, so upgrade services before
+  Cerberus issues service-account passports.
+
 ### Added: passport claims
 
 - `public:` A new package, `pkg/passport`. `Config.Identity` reads the caller from the claims of a

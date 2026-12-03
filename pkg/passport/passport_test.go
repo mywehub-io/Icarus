@@ -161,3 +161,36 @@ func TestOrganization(t *testing.T) {
 		t.Errorf("entra takes the header: %q", got)
 	}
 }
+
+// A service account's request passport names its principal, as a person's does, and says it is not
+// a person. A passport issued before the actor claim existed is a person's.
+func TestRequestPassportActor(t *testing.T) {
+	sa, err := cfg.Identity(claims(t, `{"iss":"`+issuer+`","aud":"wehub-platform","ptype":"request",`+
+		`"uid":"`+oid+`","org":"`+org+`","actor":"service_account"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sa.Actor != ActorServiceAccount || !sa.AppOnly || !sa.NamesPerson() || sa.UserID != oid {
+		t.Errorf("service account %+v", sa)
+	}
+	for name, js := range map[string]string{
+		"person": `"actor":"person",`,
+		"before": ``,
+	} {
+		id, err := cfg.Identity(claims(t, `{"iss":"`+issuer+`","aud":"wehub-platform","ptype":"request",`+js+
+			`"uid":"`+oid+`","org":"`+org+`"}`))
+		if err != nil || id.Actor != ActorPerson || id.AppOnly {
+			t.Errorf("%s: %+v %v", name, id, err)
+		}
+	}
+	// Fail closed: an actor this package does not know, or one on another type, is refused.
+	for name, js := range map[string]string{
+		"unknown actor":  `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"request","uid":"` + oid + `","org":"` + org + `","actor":"robot"}`,
+		"actor on a job": `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"job","job":"J","kind":"k","org":"` + org + `","actor":"person"}`,
+		"on maintenance": `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"maintenance","svc":"s","purpose":"p","actor":"service_account"}`,
+	} {
+		if id, err := cfg.Identity(claims(t, js)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %+v %v", name, id, err)
+		}
+	}
+}
