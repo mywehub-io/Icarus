@@ -8,6 +8,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/wehubfusion/Icarus/pkg/execspec/segment"
 )
 
 // Metadata keys for JetStream delivery diagnostics (set when a Message is built from a JetStream message).
@@ -39,7 +41,7 @@ type Node struct {
 	Configuration interface{} `json:"configuration"`
 }
 
-// BlobReference contains information for fetching data from blob storage. A unit's result is
+// BlobReference contains information for fetching data from blob storage. A segment's result is
 // always a blob (an archive of its output document), and the result message carries this
 // reference to it.
 type BlobReference struct {
@@ -49,7 +51,7 @@ type BlobReference struct {
 
 // Payload represents the message payload data
 type Payload struct {
-	BlobReference *BlobReference `json:"blobReference,omitempty"` // Reference to the unit's result blob
+	BlobReference *BlobReference `json:"blobReference,omitempty"` // Reference to the segment's result blob
 	FieldMappings []FieldMapping `json:"fieldMappings,omitempty"` // Field mappings for extracting data from blob
 	// Execution context fields (for convenience - also available in Workflow/Node/Metadata)
 	CorrelationID string `json:"correlation_id,omitempty"` // Correlation ID for tracking related messages
@@ -158,6 +160,17 @@ type Message struct {
 
 	// UpdatedAt is the timestamp when the message was last updated
 	UpdatedAt string `json:"updatedAt"`
+
+	// Segment is set only for a plan v3 dispatch (workplans/segments-and-arrays contract §3.1). A
+	// runner that does not know it never sees it: segments travel only on the class streams (§9.5).
+	// EmbeddedNodes and Payload.FieldMappings are empty on a segment, except while a segment is one
+	// v2 segment (Olympus phase 5 bridge), when they are the segment's.
+	Segment *segment.Dispatch `json:"segment,omitempty"`
+
+	// SegmentRows are a segment engine's rows for the segment it ran, set on the processor's output
+	// only, never on a dispatch. The success report copies them, with the Segment's id, plan hash
+	// and archive format, into the ResultMessage (contract §3.2).
+	SegmentRows []segment.NodeStatusRow `json:"segmentRows,omitempty"`
 
 	// jsMsg holds the original JetStream message for acknowledgment (not serialized)
 	jsMsg jetstream.Msg `json:"-"`
@@ -434,7 +447,7 @@ func (m *Message) ValidateEmbeddedNodes() error {
 	return nil
 }
 
-// HasEmbeddedNodes returns true if this message represents a unit (has embedded nodes)
+// HasEmbeddedNodes returns true if this message represents a segment (has embedded nodes)
 func (m *Message) HasEmbeddedNodes() bool {
 	return len(m.EmbeddedNodes) > 0
 }
@@ -480,7 +493,7 @@ func (m *Message) HasSchema() bool {
 	return m.Schema != nil && m.Schema.SchemaID != ""
 }
 
-// ResultMessage represents a unit execution result published to JetStream.
+// ResultMessage represents a segment execution result published to JetStream.
 // This is a dedicated structure for result reporting, separate from execution request messages.
 type ResultMessage struct {
 	// Correlation ID for tracking related messages across the system
@@ -495,7 +508,7 @@ type ResultMessage struct {
 	// Execution status
 	Status string `json:"status"` // "success", "failed", "skipped"
 
-	// Result data: the blob holding the unit's output, always present on success.
+	// Result data: the blob holding the segment's output, always present on success.
 	BlobReference *BlobReference  `json:"blob_reference,omitempty"`
 	Events        json.RawMessage `json:"events,omitempty"` // Lightweight event outputs used for trigger evaluation
 
@@ -519,6 +532,14 @@ type ResultMessage struct {
 	// result consumer (e.g. Zeus's result_consumer.go) before it starts its own span.
 	TraceParent string `json:"trace_parent,omitempty"`
 
+	// Plan v3 (workplans/segments-and-arrays contract §3.2). A v2 segment's result sets none of these.
+	SegmentID       string                  `json:"segment_id,omitempty"`        // the segment id (also NodeID)
+	PlanHash        string                  `json:"plan_hash,omitempty"`         // the plan the segment ran from
+	ArchiveFormat   int                     `json:"archive_format,omitempty"`    // 1 or 2
+	Nodes           []segment.NodeStatusRow `json:"nodes,omitempty"`             // one row per node, Dispatch.Nodes order
+	ResumedFromSeq  int64                   `json:"resumed_from_seq,omitempty"`  // checkpoint seq used, 0 = none (phase 7)
+	EntryInputBytes int64                   `json:"entry_input_bytes,omitempty"` // bytes read across the boundary
+
 	// Timestamps
 	Timestamp time.Time `json:"timestamp"`  // When the result was generated
 	CreatedAt string    `json:"created_at"` // ISO 8601 timestamp when message was created
@@ -531,7 +552,7 @@ type ResultError struct {
 	Message   string `json:"message"`        // Human-readable error message
 	Retryable bool   `json:"retryable"`      // Whether the error is retryable (transient vs permanent)
 	Type      string `json:"type,omitempty"` // Error type (e.g., "internal", "bad_request", "not_found")
-	// Detail names the node inside the unit that failed and carries its own message, when the
+	// Detail names the node inside the segment that failed and carries its own message, when the
 	// failure says so. Zeus composes a connector step's error event from it (workplans/connector
 	// D9): the failing step's label, and an Error step's code and message exactly as authored.
 	Detail *ErrorDetail `json:"detail,omitempty"`
@@ -544,7 +565,7 @@ type ErrorDetail struct {
 	PluginType string `json:"plugin_type,omitempty"`
 	// Code is an author's code (the Error plugin). Also copied to ResultError.Code.
 	Code string `json:"code,omitempty"`
-	// Message is the failing node's own message, without the unit's wrapping text.
+	// Message is the failing node's own message, without the segment's wrapping text.
 	Message string `json:"message,omitempty"`
 }
 

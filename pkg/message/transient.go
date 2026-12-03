@@ -50,7 +50,7 @@ func IsTransientError(err error) bool {
 }
 
 // isDependencyFailure reports whether err is a failure to reach, or a refusal from, something
-// the unit depends on, rather than a fault in the unit's own input or configuration.
+// the segment depends on, rather than a fault in the segment's own input or configuration.
 func isDependencyFailure(err error) bool {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
@@ -85,8 +85,8 @@ func isDependencyFailure(err error) bool {
 			return true
 		}
 	}
-	// A deadline that is not the network's, such as a call the unit bounded itself, is treated
+	// A deadline that is not the network's, such as a call the segment bounded itself, is treated
 	// like a timeout reaching a dependency. The runner's own process timeout never gets here:
-	// the runner reports a unit that outran it as final without asking.
+	// the runner reports a segment that outran it as final without asking.
 	return errors.Is(err, context.DeadlineExceeded)
 }

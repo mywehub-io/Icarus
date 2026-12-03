@@ -1,0 +1,51 @@
+// Package segment holds the segment dispatch, the per-node status rows of a segment result and the
+// runner capability value (workplans/segments-and-arrays contract §3, §5). It is named segment, not
+// message, so it never shadows Icarus/pkg/message in a file that imports both.
+package segment
+
+import "github.com/wehubfusion/Icarus/pkg/execspec/plan"
+
+// Stream classes of a dispatch (§9.2).
+const (
+	ClassSync  = "sync"
+	ClassAsync = "async"
+	ClassHeavy = "heavy"
+)
+
+// Error codes the segment path returns (§11.3, §11.4).
+const (
+	CodePlanUnsupported   = "SEGMENT_PLAN_UNSUPPORTED"
+	CodeRunnerIncapable   = "SEGMENT_RUNNER_INCAPABLE"
+	CodeInvariantBroken   = "PLAN_INVARIANT_BROKEN"
+	CodeFormatUnsupported = "PLAN_FORMAT_UNSUPPORTED"
+	CodeTimeBudget        = "SEGMENT_TIME_BUDGET_EXCEEDED"
+	CodeCheckpointRefused = "CHECKPOINT_MISMATCH"
+	CodeGivenUp           = "SEGMENT_GIVEN_UP"
+)
+
+// Dispatch is set on message.Message.Segment for a plan v3 dispatch only. A runner that does not know
+// it never sees it: segments travel only on the class streams (§9.5).
+type Dispatch struct {
+	PlanFormat             int                   `json:"planFormat"` // plan.FormatSegments
+	PlanHash               string                `json:"planHash"`
+	RuleSetVersion         string                `json:"ruleSetVersion"`
+	Schedule               string                `json:"schedule"` // "levels" | "ready"; empty means "levels"
+	SegmentID              string                `json:"segmentId"`
+	Class                  string                `json:"class"`         // "sync" | "async" | "heavy"
+	BudgetMs               int64                 `json:"budgetMs"`      // the engine uses min(this, hard cap)
+	ArchiveFormat          int                   `json:"archiveFormat"` // 1 until phase 7, then 2
+	Checkpoints            bool                  `json:"checkpoints"`   // false until phase 7
+	Nodes                  []plan.Node           `json:"nodes"`         // in Segment.NodeIDs order
+	EntryInputs            []plan.BoundaryRead   `json:"entryInputs"`
+	BoundaryOutputs        []plan.BoundaryOutput `json:"boundaryOutputs"`
+	Loops                  []plan.Loop           `json:"loops,omitempty"`
+	ErrorHandlerDownstream bool                  `json:"errorHandlerDownstream,omitempty"`
+}
+
+// ScheduleOrDefault is Schedule, "levels" when empty (§14.2).
+func (d *Dispatch) ScheduleOrDefault() string {
+	if d == nil || d.Schedule == "" {
+		return "levels"
+	}
+	return d.Schedule
+}

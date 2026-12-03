@@ -13,6 +13,84 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: the plan v3 contract packages and message fields
+
+- `public:` New packages under `pkg/execspec` (workplans/segments-and-arrays contract §2 to §5, §8), the
+  shapes Zeus and Elysium share for plan v3:
+  - `plan`: `SegmentPlan`, `Segment`, `BoundaryRead`, `BoundaryOutput`, `Node`, `Mapping`, `ConnectionRef`,
+    `ConnectorStepInfo`, `Loop`, `FormatSegments = 3`; `Canonical` and `Hash` (`"sha256:"` + hex of the
+    canonical JSON, `PlanHash` excluded).
+  - `segment`: `Dispatch`, `NodeStatusRow`, `EventValue`, `Capability`, and the codes
+    `SEGMENT_PLAN_UNSUPPORTED`, `SEGMENT_RUNNER_INCAPABLE`, `PLAN_INVARIANT_BROKEN`, `PLAN_FORMAT_UNSUPPORTED`.
+  - `paths`: compiled mapping paths, `Parse` of today's text, `Format`/`String` back to it, `Get` and `Set`
+    for paths without an Each step.
+  - `traits`: `Traits` and `For(pluginType, action, settings, rules)`, with the side-effect table by plugin,
+    action and HTTP method.
+  - `rules`: `RuleSet` with a strict YAML `Parse`, `Validate` (`SEGMENT_RULES_INVALID`) and `Hash`.
+- `public:` `message.Message.Segment` (`segment`, set only on a plan v3 dispatch) and
+  `message.ResultMessage` `segment_id`, `plan_hash`, `archive_format`, `nodes`, `resumed_from_seq`,
+  `entry_input_bytes`, all omitted when unset. A v2 message and result marshal byte for byte as before
+  (`pkg/message/testdata/golden`).
+- `public:` `flatoutput.EventFired(flat, nodeID, endpoint)`: whether a node's event port fired in a flat
+  output, by plan v2's rule (Zeus's gate), so a segment's status rows answer as the flat keys do.
+- `public:` `message.Message.SegmentRows`: the status rows a segment's processor adds to its result; the
+  result service copies them, with the segment id, plan hash and archive format, into
+  `ResultMessage.nodes`.
+- `public:` `message.CapabilitiesBucketConfig`: the `RUNNER_CAPABILITIES` KV bucket's configuration.
+- `internal:` `gopkg.in/yaml.v3` is now a direct requirement.
+
+### Removed: the execution packages moved into Elysium
+
+- `public:` **Breaking.** `pkg/embedded` (the runtime and every embedded processor), `pkg/runner` (with
+  `pkg/runner/argus`), `pkg/client`, `pkg/resolver` and `pkg/records`, with `internal/nats`,
+  `internal/tracing`, `examples/runner` and `examples/runner-with-tracing`, are removed. They live in Olympus
+  under `elysium/internal/{engine,nodes/embedded,transport,resolve/resolver,records}`, unchanged apart from
+  import paths. **v0.40.0 is the last tag that has them**; a module pinned to it keeps building.
+- `public:` Zeus reads a unit's flat output through `pkg/execspec/flatoutput` (below), not the resolver.
+- `internal:` goja, Argus and the OTLP trace exporter are no longer requirements of the module. The
+  conformance tests of the moved packages (`tests/{client,error,integration,message_service,message,runner,
+  nats_mock,tracing}_test.go`, `tests/embedded_helpers.go`) moved with them; `tests/azurite_blob_test.go` keeps
+  its storage tests and loses only the resolver round trip.
+
+### Added: `execspec/flatoutput`
+
+- `internal:` New package `pkg/execspec/flatoutput` (`ExtractNodeData`, `PriorOutputsFromFlat`): the
+  reader of the flat unit output format, moved unchanged out of `pkg/resolver`, whose
+  `ExtractNodeDataFromFlatOutput` and `BuildPriorUnitOutputsFromFlat` keep their signatures and call it.
+  Zeus reads event values through it once the resolver moves to Elysium.
+
+### Changed: numbers are read exactly
+
+- `public:` New package `jsonnum`: `Unmarshal`, `Normalise` and `Float64`. A decoded JSON number is a
+  `float64` when `json.Marshal` prints that float64 back as the same text, otherwise a `json.Number`
+  holding the original text (`9007199254740993`, `7.50`, `0.1000000000000000055511`).
+- `public:` `archive.Reader.Flat`, the records reader, and JSON Parse and JSON Produce (object,
+  root-array and streamed paths) decode with that rule, so such numbers reach the next node and the
+  output file with the text that was written. Most numbers keep their `float64` type.
+- `public:` Schema validation, `uniqueItems` and Simple Condition still judge a number as the
+  `float64` it equals, so no verdict changes. A JS Runner receives each number as a `float64`, as
+  before. The records reader no longer turns large integers into `int64`: they are `json.Number`.
+
+### Fixed: a late claim write no longer replaces a newer execution's claim
+
+- `public:` Every write of a unit's `EXECUTION_HEARTBEATS` entry after the claim (the refresh,
+  `retrying`, `done`) is conditional on the revision this delivery wrote: a write over another
+  execution's claim is refused, logged (`Claim write refused: the unit's claim belongs to another
+  execution`) and counted through the optional `ClaimObserver` on the `UnitObserver`.
+- `public:` The claim is refreshed until the result is reported, not only while `Process` runs, so
+  a slow report no longer lets another delivery take the claim and run the unit again.
+
+### Added: ambiguous output key names are logged and counted
+
+- `public:` `runtime.FindAmbiguousKeys` returns each field name in an output that a path cannot
+  tell apart from nesting (it contains `/`, `[` or `]`, starts with `$`, or is empty), with its
+  path in today's written form, walking objects and list items and never a file reference.
+- `public:` The embedded runtime logs `output key ambiguous` (warn; `workflow_id`, `run_id`,
+  `node_id`, `plugin`, `field_path`, never the value) for such a name in an embedded node's output,
+  once per field path per node per unit, and in the unit's own output before it is flattened. A
+  host counts them through `runtime.SetAmbiguousOutputKeyHook`; `runtime.ReportAmbiguousOutputKeys`
+  does the same for output a host flattens itself. Outputs and results are unchanged.
+
 ### Added: service-account passports
 
 - `public:` `pkg/passport` reads a request passport's `actor` claim: `person` (the default, so
