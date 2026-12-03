@@ -610,6 +610,7 @@ func (s *MessageService) ReportSuccess(ctx context.Context, resultMessage Messag
 		zap.Int64("size_bytes", resultMessage.Payload.BlobReference.SizeBytes))
 	resultMsg.WithBlobReference(resultMessage.Payload.BlobReference)
 	resultMsg.ResultSize = int(resultMessage.Payload.BlobReference.SizeBytes)
+	withSegment(resultMsg, &resultMessage)
 
 	// Publish result to JetStream
 	if err := s.PublishResult(ctx, resultMsg); err != nil {
@@ -1001,4 +1002,16 @@ func errorDetailOf(err error) *ErrorDetail {
 		return nil
 	}
 	return &detail
+}
+
+// withSegment copies a segment's identity and rows into its result (contract §3.2). A v2 unit's
+// result is left unchanged.
+func withSegment(r *ResultMessage, out *Message) {
+	if out == nil || out.Segment == nil {
+		return
+	}
+	r.SegmentID = out.Segment.SegmentID
+	r.PlanHash = out.Segment.PlanHash
+	r.ArchiveFormat = out.Segment.ArchiveFormat
+	r.Nodes = out.SegmentRows
 }

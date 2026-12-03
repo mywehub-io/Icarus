@@ -13,6 +13,32 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: the plan v3 contract packages and message fields
+
+- `public:` New packages under `pkg/execspec` (workplans/segments-and-arrays contract §2 to §5, §8), the
+  shapes Zeus and Elysium share for plan v3:
+  - `plan`: `SegmentPlan`, `Segment`, `BoundaryRead`, `BoundaryOutput`, `Node`, `Mapping`, `ConnectionRef`,
+    `ConnectorStepInfo`, `Loop`, `FormatSegments = 3`; `Canonical` and `Hash` (`"sha256:"` + hex of the
+    canonical JSON, `PlanHash` excluded).
+  - `segment`: `Dispatch`, `NodeStatusRow`, `EventValue`, `Capability`, and the codes
+    `SEGMENT_PLAN_UNSUPPORTED`, `SEGMENT_RUNNER_INCAPABLE`, `PLAN_INVARIANT_BROKEN`, `PLAN_FORMAT_UNSUPPORTED`.
+  - `paths`: compiled mapping paths, `Parse` of today's text, `Format`/`String` back to it, `Get` and `Set`
+    for paths without an Each step.
+  - `traits`: `Traits` and `For(pluginType, action, settings, rules)`, with the side-effect table by plugin,
+    action and HTTP method.
+  - `rules`: `RuleSet` with a strict YAML `Parse`, `Validate` (`SEGMENT_RULES_INVALID`) and `Hash`.
+- `public:` `message.Message.Segment` (`segment`, set only on a plan v3 dispatch) and
+  `message.ResultMessage` `segment_id`, `plan_hash`, `archive_format`, `nodes`, `resumed_from_seq`,
+  `entry_input_bytes`, all omitted when unset. A v2 message and result marshal byte for byte as before
+  (`pkg/message/testdata/golden`).
+- `public:` `flatoutput.EventFired(flat, nodeID, endpoint)`: whether a node's event port fired in a flat
+  output, by plan v2's rule (Zeus's gate), so a segment's status rows answer as the flat keys do.
+- `public:` `message.Message.SegmentRows`: the status rows a segment's processor adds to its result; the
+  result service copies them, with the segment id, plan hash and archive format, into
+  `ResultMessage.nodes`.
+- `public:` `message.CapabilitiesBucketConfig`: the `RUNNER_CAPABILITIES` KV bucket's configuration.
+- `internal:` `gopkg.in/yaml.v3` is now a direct requirement.
+
 ### Removed: the execution packages moved into Elysium
 
 - `public:` **Breaking.** `pkg/embedded` (the runtime and every embedded processor), `pkg/runner` (with

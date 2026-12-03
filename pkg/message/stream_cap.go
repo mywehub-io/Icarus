@@ -213,6 +213,19 @@ func HeartbeatBucketConfig() jetstream.KeyValueConfig {
 	}
 }
 
+// CapabilitiesBucketConfig is the configuration RUNNER_CAPABILITIES is created with
+// (workplans/segments-and-arrays contract §5.2): an Elysium pod's capability entry lives 90 s without
+// a refresh, one value per key. Whichever side finds the bucket missing first creates it (an Elysium
+// pod on its first write, Zeus's watcher at start), so both take it from here.
+func CapabilitiesBucketConfig() jetstream.KeyValueConfig {
+	return jetstream.KeyValueConfig{
+		Bucket:   "RUNNER_CAPABILITIES",
+		TTL:      90 * time.Second,
+		History:  1,
+		Replicas: StreamReplicas(),
+	}
+}
+
 // TriggerStreamDuplicates is WORKFLOW_TRIGGERS' deduplication window. Hermes publishes each
 // trigger with its run_id as Nats-Msg-Id, and republishes one whose outcome was unknown under the
 // same id for most of this window; the server recognises the repeat only inside it. Hermes and

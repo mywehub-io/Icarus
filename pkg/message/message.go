@@ -8,6 +8,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/wehubfusion/Icarus/pkg/execspec/segment"
 )
 
 // Metadata keys for JetStream delivery diagnostics (set when a Message is built from a JetStream message).
@@ -158,6 +160,17 @@ type Message struct {
 
 	// UpdatedAt is the timestamp when the message was last updated
 	UpdatedAt string `json:"updatedAt"`
+
+	// Segment is set only for a plan v3 dispatch (workplans/segments-and-arrays contract §3.1). A
+	// runner that does not know it never sees it: segments travel only on the class streams (§9.5).
+	// EmbeddedNodes and Payload.FieldMappings are empty on a segment, except while a segment is one
+	// v2 unit (Olympus phase 5 bridge), when they are the unit's.
+	Segment *segment.Dispatch `json:"segment,omitempty"`
+
+	// SegmentRows are a segment engine's rows for the segment it ran, set on the processor's output
+	// only, never on a dispatch. The success report copies them, with the Segment's id, plan hash
+	// and archive format, into the ResultMessage (contract §3.2).
+	SegmentRows []segment.NodeStatusRow `json:"segmentRows,omitempty"`
 
 	// jsMsg holds the original JetStream message for acknowledgment (not serialized)
 	jsMsg jetstream.Msg `json:"-"`
@@ -518,6 +531,14 @@ type ResultMessage struct {
 	// header). Set by Runner.processMessage before ReportSuccess/ReportError and read by the
 	// result consumer (e.g. Zeus's result_consumer.go) before it starts its own span.
 	TraceParent string `json:"trace_parent,omitempty"`
+
+	// Plan v3 (workplans/segments-and-arrays contract §3.2). A v2 unit's result sets none of these.
+	SegmentID       string                  `json:"segment_id,omitempty"`        // the segment id (also NodeID)
+	PlanHash        string                  `json:"plan_hash,omitempty"`         // the plan the segment ran from
+	ArchiveFormat   int                     `json:"archive_format,omitempty"`    // 1 or 2
+	Nodes           []segment.NodeStatusRow `json:"nodes,omitempty"`             // one row per node, Dispatch.Nodes order
+	ResumedFromSeq  int64                   `json:"resumed_from_seq,omitempty"`  // checkpoint seq used, 0 = none (phase 7)
+	EntryInputBytes int64                   `json:"entry_input_bytes,omitempty"` // bytes read across the boundary
 
 	// Timestamps
 	Timestamp time.Time `json:"timestamp"`  // When the result was generated
