@@ -401,7 +401,7 @@ func (s *MessageService) ensureResultStream(ctx context.Context) error {
 }
 
 // PublishResult publishes a ResultMessage to the result stream using JetStream.
-// This is used for reporting unit execution results back to Zeus.
+// This is used for reporting segment execution results back to Zeus.
 func (s *MessageService) PublishResult(ctx context.Context, resultMsg *ResultMessage) error {
 	if s.resultSubject == "" {
 		s.logger.Error("PublishResult failed: result subject not configured")
@@ -454,7 +454,7 @@ func (s *MessageService) PublishResult(ctx context.Context, resultMsg *ResultMes
 	for attempt := 1; attempt <= s.publishMaxRetries; attempt++ {
 		// Each attempt gets its own short deadline. The caller's context can run for minutes (large
 		// results); bound only by it, an attempt sent over a connection that died in a partition
-		// waited for an acknowledgement that could never come, the unit's lease kept being extended,
+		// waited for an acknowledgement that could never come, the segment's lease kept being extended,
 		// and the run stalled for the whole report window instead of being retried promptly.
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, resultPublishAttemptTimeout)
 		pubAck, publishErr = s.js.Publish(attemptCtx, publishSubject, data, pubOpts...)
@@ -514,11 +514,11 @@ func (s *MessageService) PublishResult(ctx context.Context, resultMsg *ResultMes
 var ErrResultNotPublished = errors.New("result not published")
 
 // ErrAckAfterPublish is returned by ReportSuccess when the result was published but the source
-// message could not be acknowledged. The unit is complete; its redelivery is a duplicate.
+// message could not be acknowledged. The segment is complete; its redelivery is a duplicate.
 var ErrAckAfterPublish = errors.New("result published, ack failed")
 
-// ReportSuccess publishes unit execution result to JetStream result stream.
-// The result is always a blob: the payload must carry the blob reference the unit's output was
+// ReportSuccess publishes segment execution result to JetStream result stream.
+// The result is always a blob: the payload must carry the blob reference the segment's output was
 // written to, and the result message carries it on.
 func (s *MessageService) ReportSuccess(ctx context.Context, resultMessage Message, msg jetstream.Msg) error {
 	startTime := time.Now()
@@ -803,7 +803,7 @@ func (s *MessageService) ReportError(ctx context.Context, executionID, workflowI
 		zap.Duration("duration", time.Since(startTime)))
 
 	// Ack/Nak based on error type. A transient error on the final attempt is terminated: the
-	// failure is now reported, so a redelivery would only run the unit again behind a result
+	// failure is now reported, so a redelivery would only run the segment again behind a result
 	// Zeus has already recorded.
 	if msg != nil {
 		ackAction := "ack_permanent_suppress_redelivery"
@@ -873,7 +873,7 @@ func WithAttempt(attempt int) ReportErrorOption {
 
 // FinalAttempt marks the report as the last attempt: a transient error is published as not
 // retryable and the source message is terminated instead of nak'd. The runner passes it once
-// the unit has used all its deliveries; without it a transient error is nak'd for redelivery.
+// the segment has used all its deliveries; without it a transient error is nak'd for redelivery.
 func FinalAttempt() ReportErrorOption {
 	return func(o *reportErrorOptions) { o.final = true }
 }
@@ -1004,7 +1004,7 @@ func errorDetailOf(err error) *ErrorDetail {
 	return &detail
 }
 
-// withSegment copies a segment's identity and rows into its result (contract §3.2). A v2 unit's
+// withSegment copies a segment's identity and rows into its result (contract §3.2). A v2 segment's
 // result is left unchanged.
 func withSegment(r *ResultMessage, out *Message) {
 	if out == nil || out.Segment == nil {

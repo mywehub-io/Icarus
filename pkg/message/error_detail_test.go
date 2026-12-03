@@ -25,7 +25,7 @@ func TestErrorDetailOf(t *testing.T) {
 	if d := errorDetailOf(errors.New("plain")); d != nil {
 		t.Fatalf("a plain error carries no detail, got %+v", d)
 	}
-	wrapped := fmt.Errorf("unit failed: %w", &failedNodeErr{cause: &codedErr{code: "E-42", msg: "bad order"}})
+	wrapped := fmt.Errorf("segment failed: %w", &failedNodeErr{cause: &codedErr{code: "E-42", msg: "bad order"}})
 	d := errorDetailOf(wrapped)
 	if d == nil {
 		t.Fatal("expected a detail")

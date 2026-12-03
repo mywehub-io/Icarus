@@ -1,13 +1,13 @@
-// Package flatoutput reads the flat StandardUnitOutput format (keys "<nodeId>-/<path>", "[i]" per
+// Package flatoutput reads the flat output format (keys "<nodeId>-/<path>", "[i]" per
 // iteration level) back into one node's nested output. Shared by Zeus (event values) and Elysium
-// (prior unit outputs). Moved from pkg/resolver unchanged.
+// (prior segment outputs). Moved from pkg/resolver unchanged.
 package flatoutput
 
 import "strings"
 
-// PriorOutputsFromFlat converts flat StandardUnitOutput (keys like "nodeId-/path") into
-// per-node outputs map[nodeID]output so a downstream unit's subflow can seed its store and reference
-// prior unit node IDs in field mappings.
+// PriorOutputsFromFlat converts flat output (keys like "nodeId-/path") into
+// per-node outputs map[nodeID]output so a downstream segment's subflow can seed its store and reference
+// prior segment node IDs in field mappings.
 func PriorOutputsFromFlat(flat map[string]interface{}) map[string]map[string]interface{} {
 	if len(flat) == 0 {
 		return nil
@@ -28,7 +28,7 @@ func PriorOutputsFromFlat(flat map[string]interface{}) map[string]map[string]int
 	return out
 }
 
-// ExtractNodeData extracts and restructures data from flat StandardUnitOutput format.
+// ExtractNodeData extracts and restructures data from flat output format.
 // Converts flattened keys like "nodeId-/path" or "nodeId-/path[0]" to nested structure.
 // When the only key for the node is "nodeId-/" (root key, path ""), returns that value as the node data
 // (map as-is, or wrapped as map[""] for arrays) so stage-object and similar single-blob outputs are correct.

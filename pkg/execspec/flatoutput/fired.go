@@ -2,7 +2,7 @@ package flatoutput
 
 import "strings"
 
-// EventFired reports whether nodeID's event port endpoint fired in a unit's flat output (its
+// EventFired reports whether nodeID's event port endpoint fired in a segment's flat output (its
 // events payload), by plan v2's gate rule: the value read at the port is fired unless it is
 // absent, null, false or the empty string.
 //

@@ -34,7 +34,7 @@ import (
 // Every stream of every environment sharing a NATS cluster reserves its cap there, so the total
 // must stay well inside the server's max_file_store.
 var (
-	// DefaultWorkStreamMaxBytes caps a unit, results or trigger stream, whose messages are small
+	// DefaultWorkStreamMaxBytes caps a segment, results or trigger stream, whose messages are small
 	// references.
 	DefaultWorkStreamMaxBytes = envBytes("ICARUS_WORK_STREAM_MAX_BYTES", 256<<20)
 	// DefaultDLQStreamMaxBytes caps a dead letter stream.
@@ -108,7 +108,7 @@ func EnsureSizeCap(ctx context.Context, js StreamUpdater, stream jetstream.Strea
 type StreamKind int
 
 const (
-	// WorkStream is a unit, results or trigger stream: every message is work a consumer must do.
+	// WorkStream is a segment, results or trigger stream: every message is work a consumer must do.
 	WorkStream StreamKind = iota
 	// DLQStream is a dead-letter stream, read by a person.
 	DLQStream
@@ -194,7 +194,7 @@ func EnsureStreamPolicy(ctx context.Context, js StreamUpdater, stream jetstream.
 	return nil
 }
 
-// ExecutionHeartbeatsBucket is the KV bucket the runner writes each unit's liveness heartbeat and
+// ExecutionHeartbeatsBucket is the KV bucket the runner writes each segment's liveness heartbeat and
 // claim to, and Zeus's liveness sweeper reads.
 const ExecutionHeartbeatsBucket = "EXECUTION_HEARTBEATS"
 
