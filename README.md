@@ -45,6 +45,12 @@ moves to v0.40.0. See [platform/README.md](platform/README.md).
 to `sentry.Init`, and its `BeforeSend` hook removes error text, requests, users, breadcrumbs and
 extra data from every event. See [pkg/sentryscrub/README.md](pkg/sentryscrub/README.md).
 
+## Passports
+
+`pkg/passport` reads the caller from a verified bearer token, either a Cerberus passport or an
+Entra access token. It returns one `Identity` (person, organisation, passport type) and refuses a
+passport from an issuer the service doesn't trust. See [pkg/passport/README.md](pkg/passport/README.md).
+
 ## Quick Start
 
 ### 1. Connect to NATS
