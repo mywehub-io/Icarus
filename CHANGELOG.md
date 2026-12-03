@@ -13,6 +13,17 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: passport claims
+
+- `public:` A new package, `pkg/passport`. `Config.Identity` reads the caller from the claims of a
+  token the sidecar has already verified, either a Cerberus passport (`ptype` request, job or
+  maintenance) or an Entra access token. It returns one `Identity`: user id, organisation, name,
+  email, passport type, job and purpose. `Organization` returns the passport's organisation and
+  refuses an `X-Client-Id` that names another one. A token that claims to be a passport is never
+  read as an Entra token, so a passport can't pass as a call that names no person. Entra tokens
+  read as before (`oid`, the email rules, app-only detection). It imports only the standard
+  library. See `pkg/passport/README.md`.
+
 ### Changed: no message content in Sentry
 
 - `public:` `NewInternalError` sends Sentry the code and the metadata only

@@ -1,0 +1,247 @@
+// Package passport reads the caller's identity from the claims of a bearer token that the service's
+// Istio sidecar has already verified: a Cerberus passport, or an Entra access token while services
+// move to passports.
+//
+// A passport is a short-lived ES256 JWT that Cerberus issues and every sidecar verifies against
+// Cerberus's key set. It names the person (uid), the organisation (org) and what the call is for
+// (ptype: request, job or maintenance), so a service reads the organisation from the passport and
+// not from a header the caller chose. The claim names are the contract in Olympus
+// docs/architecture/shared-contracts.md ("Passport").
+//
+// The package checks no signature, expiry or key: the sidecar's RequestAuthentication does that,
+// and a service parses the token unverified, as it does today. What the package does check is that
+// a token which says it is a passport (it carries ptype) comes from the configured Cerberus issuer
+// and has the claims its type needs. Such a token is never read as an Entra token: a passport has
+// no oid, and reading it as one would name no person, which some services treat as a workload
+// acting for itself.
+//
+// It imports only the standard library, so any Go service can use it with the JWT library it
+// already has: pass jwt.MapClaims, which is a map[string]any.
+package passport
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Type is a passport's ptype claim.
+type Type string
+
+const (
+	// TypeRequest names a person and an organisation, for a request an entry point accepted.
+	TypeRequest Type = "request"
+	// TypeJob names an Iris job, its kind, the person who started it and its organisation.
+	TypeJob Type = "job"
+	// TypeMaintenance names a workload and a purpose; no person and no organisation.
+	TypeMaintenance Type = "maintenance"
+)
+
+// Resource is the resource a job passport's job acts on.
+type Resource struct {
+	Type string
+	ID   string
+}
+
+// Identity is the caller a verified token names.
+type Identity struct {
+	// Passport is true for a Cerberus passport and false for an Entra access token.
+	Passport bool
+	// Type is the passport type; empty for an Entra token.
+	Type Type
+	// UserID is the person's Entra object id: uid in a passport, oid in an Entra token. Empty for a
+	// maintenance passport, and for a job a workload started.
+	UserID string
+	// Organization is the organisation a request or job passport acts in. Always empty for an
+	// Entra token, whose organisation comes from the request (see Organization).
+	Organization string
+	// Name and Email are the person's display name and address, when the token carries them.
+	Name  string
+	Email string
+	// Service is the mesh principal a passport was issued to (svc): the entry point of a request
+	// passport, the executor of a job passport, the workload of a maintenance passport.
+	Service string
+	// Purpose is a maintenance passport's purpose.
+	Purpose string
+	// Job and JobKind are a job passport's Iris job id and kind; Resource is its resource, if any.
+	Job      string
+	JobKind  string
+	Resource *Resource
+	// AppOnly is an Entra token issued to an application, not a person. Never true for a passport.
+	AppOnly bool
+}
+
+// NamesPerson reports whether the token acts for a person: its user id is a UUID. A maintenance
+// passport names none, nor does an Entra app-only token unless its oid is a UUID.
+func (i Identity) NamesPerson() bool {
+	return uuidPattern.MatchString(i.UserID)
+}
+
+// Config says which passports a service accepts.
+type Config struct {
+	// Issuer is Cerberus's passport issuer (iss), as the service's RequestAuthentication names it.
+	// Empty: the service does not accept passports yet, and every passport is refused.
+	Issuer string
+	// Audience, when set, must be one of the passport's aud values. Cerberus issues every passport
+	// for "wehub-platform".
+	Audience string
+}
+
+var (
+	// ErrPassportsNotAccepted is a passport at a service whose Config has no Issuer.
+	ErrPassportsNotAccepted = errors.New("passport: passports are not accepted here")
+	// ErrUntrustedIssuer is a passport whose iss is not the configured issuer.
+	ErrUntrustedIssuer = errors.New("passport: not issued by the configured issuer")
+	// ErrWrongAudience is a passport whose aud does not include the configured audience.
+	ErrWrongAudience = errors.New("passport: not issued for this audience")
+	// ErrMalformed is a passport without the claims its type needs, or of an unknown type.
+	ErrMalformed = errors.New("passport: malformed")
+	// ErrOrganizationMismatch is a request whose organisation header names another organisation
+	// than its passport.
+	ErrOrganizationMismatch = errors.New("passport: the organisation header does not match the passport")
+)
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// Identity reads the caller from a verified token's claims. A token with a ptype claim, or with
+// the configured issuer, is read as a passport and refused unless it is a well-formed passport from
+// that issuer. Any other token is read as an Entra access token.
+func (c Config) Identity(claims map[string]any) (Identity, error) {
+	ptype := str(claims, "ptype")
+	iss := str(claims, "iss")
+	issuer := strings.TrimSpace(c.Issuer)
+	if ptype == "" && (issuer == "" || iss != issuer) {
+		return entra(claims), nil
+	}
+	switch {
+	case issuer == "":
+		return Identity{}, ErrPassportsNotAccepted
+	case iss != issuer:
+		return Identity{}, ErrUntrustedIssuer
+	case c.Audience != "" && !hasAudience(claims["aud"], c.Audience):
+		return Identity{}, ErrWrongAudience
+	}
+	return fromPassport(claims, Type(ptype))
+}
+
+// Organization returns the organisation a request acts in. A request or job passport names it, and
+// header, the organisation the client sent (X-Client-Id), may only repeat it. A maintenance passport
+// and an Entra token name none, so it is header.
+func Organization(id Identity, header string) (string, error) {
+	header = strings.TrimSpace(header)
+	if id.Organization == "" {
+		return header, nil
+	}
+	if header != "" && !strings.EqualFold(header, id.Organization) {
+		return "", ErrOrganizationMismatch
+	}
+	return id.Organization, nil
+}
+
+func fromPassport(claims map[string]any, t Type) (Identity, error) {
+	id := Identity{
+		Passport:     true,
+		Type:         t,
+		UserID:       str(claims, "uid"),
+		Organization: str(claims, "org"),
+		Name:         str(claims, "name"),
+		Email:        str(claims, "email"),
+		Service:      str(claims, "svc"),
+		Purpose:      str(claims, "purpose"),
+		Job:          str(claims, "job"),
+		JobKind:      str(claims, "kind"),
+	}
+	if res, ok := claims["res"].(map[string]any); ok {
+		id.Resource = &Resource{Type: str(res, "type"), ID: str(res, "id")}
+	}
+	var missing []string
+	need := func(ok bool, what string) {
+		if !ok {
+			missing = append(missing, what)
+		}
+	}
+	switch t {
+	case TypeRequest:
+		need(uuidPattern.MatchString(id.UserID), "uid")
+		need(uuidPattern.MatchString(id.Organization), "org")
+	case TypeJob:
+		need(id.UserID == "" || uuidPattern.MatchString(id.UserID), "uid")
+		need(uuidPattern.MatchString(id.Organization), "org")
+		need(id.Job != "", "job")
+		need(id.JobKind != "", "kind")
+	case TypeMaintenance:
+		need(id.Service != "", "svc")
+		need(id.Purpose != "", "purpose")
+		need(id.UserID == "" && id.Organization == "", "no uid or org")
+	default:
+		return Identity{}, fmt.Errorf("%w: unknown ptype %q", ErrMalformed, t)
+	}
+	if len(missing) > 0 {
+		return Identity{}, fmt.Errorf("%w: %s passport needs %s", ErrMalformed, t, strings.Join(missing, ", "))
+	}
+	return id, nil
+}
+
+func entra(claims map[string]any) Identity {
+	return Identity{
+		UserID:  str(claims, "oid"),
+		Name:    str(claims, "name"),
+		Email:   entraEmail(claims),
+		AppOnly: entraAppOnly(claims),
+	}
+}
+
+// entraEmail returns the person's address. unique_name is a v1 Entra claim that holds the UPN,
+// which is not always an address (a guest's is user_domain#EXT#@tenant.onmicrosoft.com), so it is
+// the last resort after email and preferred_username. A value without "@" or a guest UPN is skipped.
+func entraEmail(claims map[string]any) string {
+	for _, key := range []string{"email", "preferred_username", "unique_name"} {
+		if v := str(claims, key); strings.Contains(v, "@") && !strings.Contains(v, "#EXT#") {
+			return v
+		}
+	}
+	return ""
+}
+
+// entraAppOnly reports an Entra token issued to an application: idtyp says so, or, without idtyp,
+// the token is its own subject (oid equals sub) and carries no delegated scope.
+func entraAppOnly(claims map[string]any) bool {
+	switch strings.ToLower(str(claims, "idtyp")) {
+	case "app":
+		return true
+	case "user":
+		return false
+	}
+	oid, sub := str(claims, "oid"), str(claims, "sub")
+	if oid == "" || sub == "" || !strings.EqualFold(sub, oid) {
+		return false
+	}
+	return str(claims, "scp") == ""
+}
+
+func str(claims map[string]any, key string) string {
+	s, _ := claims[key].(string)
+	return strings.TrimSpace(s)
+}
+
+// hasAudience reports whether aud, a string or a list as JSON decodes it, includes want.
+func hasAudience(aud any, want string) bool {
+	switch v := aud.(type) {
+	case string:
+		return v == want
+	case []any:
+		for _, a := range v {
+			if s, ok := a.(string); ok && s == want {
+				return true
+			}
+		}
+	case []string:
+		for _, s := range v {
+			if s == want {
+				return true
+			}
+		}
+	}
+	return false
+}
