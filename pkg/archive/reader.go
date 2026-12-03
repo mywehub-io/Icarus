@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/wehubfusion/Icarus/pkg/execspec/paths"
 	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 )
 
@@ -29,8 +30,15 @@ type Reader struct {
 	names    []string
 
 	// entryOf maps a flat key to the entry name holding it. Identity for every ordinary
-	// key; it differs only for the keys a ZIP name cannot express verbatim.
+	// key; it differs only for the keys a ZIP name cannot express verbatim. For a v2
+	// archive it maps the flat key a port stands for (<nodeId>-/<field>) to the port's
+	// entry, so callers still on flat keys read v2 unchanged.
 	entryOf map[string]string
+
+	// version is the manifest's version: FormatVersion or FormatVersionPorts.
+	version int
+	// v2 is the manifest of a v2 archive; nil for v1.
+	v2 *ManifestV2
 }
 
 // NewReader opens an archive. size must be the blob's exact length, which
@@ -58,6 +66,13 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		return nil, err
 	}
 
+	if a.v2 != nil {
+		if err := a.indexPorts(); err != nil {
+			return nil, err
+		}
+		return a, nil
+	}
+
 	for _, f := range zr.File {
 		key, ok := a.keyForEntry(f.Name)
 		if !ok {
@@ -69,6 +84,40 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	sort.Strings(a.names)
 
 	return a, nil
+}
+
+// indexPorts builds the flat-key view of a v2 archive from its manifest: each port with a single
+// flat key (a field path with no Each step) is listed under <nodeId>-/<field>. The manifest names
+// every entry; an entry it names that the directory lacks, or that is not STORED, is refused,
+// because a reader that trusted it would answer with nothing or with compressed bytes.
+func (a *Reader) indexPorts() error {
+	seen := make(map[string]bool, len(a.v2.Entries))
+	for _, e := range a.v2.Entries {
+		f, ok := a.byName[e.Name]
+		if !ok {
+			return fmt.Errorf("archive: manifest names entry %q, which the archive does not hold", e.Name)
+		}
+		if f.Method != zip.Store {
+			return fmt.Errorf("archive: entry %q uses method %d, not STORED", e.Name, f.Method)
+		}
+		want, err := PortEntryName(e.NodeID, e.Port)
+		if err != nil {
+			return fmt.Errorf("archive: manifest entry %q: %w", e.Name, err)
+		}
+		if want != e.Name {
+			return fmt.Errorf("archive: manifest entry %q does not name node %s port %s", e.Name, e.NodeID, e.Port)
+		}
+		if seen[e.Name] {
+			return fmt.Errorf("archive: manifest names entry %q twice", e.Name)
+		}
+		seen[e.Name] = true
+		if key, ok := flatKeyOfPort(e.NodeID, e.Port); ok {
+			a.entryOf[key] = e.Name
+			a.names = append(a.names, key)
+		}
+	}
+	sort.Strings(a.names)
+	return nil
 }
 
 // keyForEntry maps a stored entry name back to the flat key it holds, reporting false for
@@ -98,17 +147,93 @@ func (a *Reader) loadManifest() error {
 	if err != nil {
 		return fmt.Errorf("archive: read manifest: %w", err)
 	}
+	// The version is read first: it says which manifest shape the rest of the body has.
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(body, &head); err != nil {
+		return fmt.Errorf("archive: parse manifest: %w", err)
+	}
+	if head.Version > FormatVersionPorts {
+		return fmt.Errorf("archive: manifest version %d is newer than supported version %d",
+			head.Version, FormatVersionPorts)
+	}
+	if head.Version == FormatVersionPorts {
+		var m ManifestV2
+		if err := json.Unmarshal(body, &m); err != nil {
+			return fmt.Errorf("archive: parse manifest: %w", err)
+		}
+		a.v2 = &m
+		a.version = FormatVersionPorts
+		a.manifest = Manifest{Version: FormatVersionPorts}
+		return nil
+	}
 	if err := json.Unmarshal(body, &a.manifest); err != nil {
 		return fmt.Errorf("archive: parse manifest: %w", err)
 	}
-	if a.manifest.Version > FormatVersion {
-		return fmt.Errorf("archive: manifest version %d is newer than supported version %d",
-			a.manifest.Version, FormatVersion)
-	}
+	a.version = FormatVersion
 	for _, name := range a.manifest.ArrayEntries {
 		a.arrays[name] = true
 	}
 	return nil
+}
+
+// Version is the archive's format: FormatVersion (v1, flat keys) or FormatVersionPorts (v2, ports).
+func (a *Reader) Version() int { return a.version }
+
+// ManifestV2 returns a copy of a v2 archive's manifest, or false for a v1 archive.
+func (a *Reader) ManifestV2() (ManifestV2, bool) {
+	if a.v2 == nil {
+		return ManifestV2{}, false
+	}
+	m := *a.v2
+	m.Entries = append([]PortEntry(nil), a.v2.Entries...)
+	return m, true
+}
+
+// portFile finds a port's entry in a v2 archive.
+func (a *Reader) portFile(nodeID string, port paths.Path) (*zip.File, string, error) {
+	if a.v2 == nil {
+		return nil, "", fmt.Errorf("archive: a v%d archive has no ports", a.version)
+	}
+	name, err := PortEntryName(nodeID, port)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, e := range a.v2.Entries {
+		if e.Name == name {
+			return a.byName[name], name, nil
+		}
+	}
+	return nil, name, fmt.Errorf("archive: entry %q not found", name)
+}
+
+// Port returns a v2 port's value: the bytes the node produced, verbatim, never decoded and
+// re-encoded, so 9007199254740993 and 7.50 come back as written (P1).
+func (a *Reader) Port(nodeID string, port paths.Path) (json.RawMessage, error) {
+	f, _, err := a.portFile(nodeID, port)
+	if err != nil {
+		return nil, err
+	}
+	body, err := readFile(f)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(body), nil
+}
+
+// PortRange is EntryRange for a v2 port: where its value sits within the blob, under the same
+// STORED rule (the manifest's entries were checked STORED when the archive was opened).
+func (a *Reader) PortRange(nodeID string, port paths.Path) (offset, length int64, err error) {
+	f, name, err := a.portFile(nodeID, port)
+	if err != nil {
+		return 0, 0, err
+	}
+	offset, err = f.DataOffset()
+	if err != nil {
+		return 0, 0, fmt.Errorf("archive: locate entry %q: %w", name, err)
+	}
+	return offset, int64(f.UncompressedSize64), nil
 }
 
 // Names returns every payload entry name — that is, every flat key in the file — in
@@ -168,6 +293,10 @@ func (a *Reader) EntryRange(key string) (offset, length int64, err error) {
 // such a mapping resolves from one key only when that key exists *and* holds an array,
 // and otherwise degrades into a prefix scan needing every key of the node. A planner that
 // cannot establish it must fetch conservatively.
+//
+// A v2 manifest does not record it (contract §7.2), so for a v2 archive this is always false
+// and the planner fetches the node's ports whole: a node's ports are few, and the answer is
+// never wrong, only less selective.
 func (a *Reader) IsArray(key string) bool { return a.arrays[key] }
 
 // TotalPayloadBytes is the summed uncompressed size of every payload entry. The fetch

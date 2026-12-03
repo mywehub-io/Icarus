@@ -18,6 +18,9 @@ const (
 	CodeRunnerIncapable   = "SEGMENT_RUNNER_INCAPABLE"
 	CodeInvariantBroken   = "PLAN_INVARIANT_BROKEN"
 	CodeFormatUnsupported = "PLAN_FORMAT_UNSUPPORTED"
+	CodeTimeBudget        = "SEGMENT_TIME_BUDGET_EXCEEDED"
+	CodeCheckpointRefused = "CHECKPOINT_MISMATCH"
+	CodeGivenUp           = "SEGMENT_GIVEN_UP"
 )
 
 // Dispatch is set on message.Message.Segment for a plan v3 dispatch only. A runner that does not know

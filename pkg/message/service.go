@@ -592,8 +592,10 @@ func (s *MessageService) ReportSuccess(ctx context.Context, resultMessage Messag
 	if executionTimeMs > 0 {
 		resultMsg.WithExecutionTime(executionTimeMs)
 	}
+	// A plan v3 segment's events travel only as its rows' typed values (contract §3.4); the flat
+	// events stay for plan v2.
 	eventsJSON := resultMessage.Metadata["events"]
-	if eventsJSON != "" {
+	if eventsJSON != "" && resultMessage.Segment == nil {
 		resultMsg.WithEvents(json.RawMessage(eventsJSON))
 	}
 
