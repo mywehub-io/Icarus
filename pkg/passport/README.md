@@ -52,10 +52,17 @@ doesn't check them again. It checks the following:
 
 | `ptype` | Needs | `UserID` | `Organization` |
 | --- | --- | --- | --- |
-| `request` | `uid` and `org` as UUIDs | `uid` | `org` |
+| `request` | `uid` and `org` as UUIDs; `actor`, if present, `person` or `service_account` | `uid` | `org` |
 | `job` | `org` as a UUID, `job`, `kind`; `uid` a UUID if present | `uid`, or empty for a job a workload started | `org` |
 | `maintenance` | `svc`, `purpose`, and no `uid` or `org` | empty | empty |
 | any other | refused (`ErrMalformed`) | | |
+
+`actor` belongs to request passports only, and a job or maintenance passport carrying it is
+refused. A request passport without it was issued before the claim existed and is a person's.
+`Identity.Actor` is `ActorPerson` or `ActorServiceAccount`, and `Identity.AppOnly` is true for a
+service account. A service account's `uid` is its service principal's object id, the principal its
+roles are assigned to, so `NamesPerson` is true for it and the Cerberus check must run as for a
+person.
 
 `sub` is never used as the person. In a job passport it is the job id, and in a maintenance
 passport it is the workload.
@@ -66,7 +73,9 @@ For an Entra token, `UserID` is `oid`. `Email` is the first of `email`, `preferr
 
 ## Rules for callers
 
-- Use `Identity.NamesPerson()` to decide whether a token acts for a person, not a check on `oid`.
+- Use `Identity.NamesPerson()` to decide whether a token names a principal to check, not a check
+  on `oid`. Use `Identity.AppOnly` to tell a service account (or an Entra app-only token) from a
+  person, for example to keep staff routes for people.
 - Take the organisation from `Organization(id, header)`. For a request or job passport it returns
   the passport's `org`. A header that names another organisation is refused. For an Entra token or
   a maintenance passport it returns the header, as today.

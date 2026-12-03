@@ -38,6 +38,17 @@ const (
 	TypeMaintenance Type = "maintenance"
 )
 
+// Actor is a request passport's actor claim: who the passport's uid is.
+type Actor string
+
+const (
+	// ActorPerson is a person signed in with a delegated Entra token.
+	ActorPerson Actor = "person"
+	// ActorServiceAccount is an organisation's service account, signed in with an app-only Entra
+	// token (client credentials). Its authority is its roles, as a person's is.
+	ActorServiceAccount Actor = "service_account"
+)
+
 // Resource is the resource a job passport's job acts on.
 type Resource struct {
 	Type string
@@ -50,9 +61,14 @@ type Identity struct {
 	Passport bool
 	// Type is the passport type; empty for an Entra token.
 	Type Type
-	// UserID is the person's Entra object id: uid in a passport, oid in an Entra token. Empty for a
-	// maintenance passport, and for a job a workload started.
+	// UserID is the principal's Entra object id: uid in a passport, oid in an Entra token. A
+	// service account's is its service principal's object id. Empty for a maintenance passport, and
+	// for a job a workload started.
 	UserID string
+	// Actor is a request passport's actor: ActorPerson or ActorServiceAccount. A request passport
+	// without the claim, issued before it existed, is a person's. Empty for other passport types and
+	// for an Entra token.
+	Actor Actor
 	// Organization is the organisation a request or job passport acts in. Always empty for an
 	// Entra token, whose organisation comes from the request (see Organization).
 	Organization string
@@ -68,12 +84,15 @@ type Identity struct {
 	Job      string
 	JobKind  string
 	Resource *Resource
-	// AppOnly is an Entra token issued to an application, not a person. Never true for a passport.
+	// AppOnly is a caller that is an application, not a person: an Entra token issued to an
+	// application, or a request passport whose actor is a service account.
 	AppOnly bool
 }
 
-// NamesPerson reports whether the token acts for a person: its user id is a UUID. A maintenance
-// passport names none, nor does an Entra app-only token unless its oid is a UUID.
+// NamesPerson reports whether the token names a principal to check: its user id is a UUID. A
+// maintenance passport names none, nor does an Entra app-only token unless its oid is a UUID. A
+// service account's request passport names one, and must be checked as one; use AppOnly to tell it
+// from a person.
 func (i Identity) NamesPerson() bool {
 	return uuidPattern.MatchString(i.UserID)
 }
@@ -151,6 +170,7 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 		Purpose:      str(claims, "purpose"),
 		Job:          str(claims, "job"),
 		JobKind:      str(claims, "kind"),
+		Actor:        Actor(str(claims, "actor")),
 	}
 	if res, ok := claims["res"].(map[string]any); ok {
 		id.Resource = &Resource{Type: str(res, "type"), ID: str(res, "id")}
@@ -165,6 +185,11 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 	case TypeRequest:
 		need(uuidPattern.MatchString(id.UserID), "uid")
 		need(uuidPattern.MatchString(id.Organization), "org")
+		if id.Actor == "" {
+			id.Actor = ActorPerson
+		}
+		need(id.Actor == ActorPerson || id.Actor == ActorServiceAccount, "actor person or service_account")
+		id.AppOnly = id.Actor == ActorServiceAccount
 	case TypeJob:
 		need(id.UserID == "" || uuidPattern.MatchString(id.UserID), "uid")
 		need(uuidPattern.MatchString(id.Organization), "org")
@@ -177,6 +202,9 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 	default:
 		return Identity{}, fmt.Errorf("%w: unknown ptype %q", ErrMalformed, t)
 	}
+	// Only a request passport says who its uid is. On any other type the claim means something is
+	// wrong, so the passport is refused rather than read without it.
+	need(t == TypeRequest || id.Actor == "", "no actor")
 	if len(missing) > 0 {
 		return Identity{}, fmt.Errorf("%w: %s passport needs %s", ErrMalformed, t, strings.Join(missing, ", "))
 	}
