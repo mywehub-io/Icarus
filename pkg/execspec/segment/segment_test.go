@@ -85,3 +85,36 @@ func TestEngineAndNativeEngineRoundTrip(t *testing.T) {
 		t.Fatalf("nativeEngine did not round trip: %s", b)
 	}
 }
+
+func TestCheckpointKeyAndArchivePath(t *testing.T) {
+	if got := CheckpointKey("", "wf", "run", "seg"); got != "wf.run.seg" {
+		t.Fatalf("cloud key %q", got)
+	}
+	if got := CheckpointKey("r1", "wf", "run", "seg"); got != "r1.wf.run.seg" {
+		t.Fatalf("runner key %q", got)
+	}
+	if got := NodeArchivePath("wf", "run", "seg", "n/1"); got != "results/wf/run/_checkpoints/seg/n-1.zip" {
+		t.Fatalf("archive path %q", got)
+	}
+}
+
+func TestDispatchTimeoutRetryLimit(t *testing.T) {
+	var nilD *Dispatch
+	if got := nilD.TimeoutRetryLimit(); got != 2 {
+		t.Fatalf("nil dispatch: %d, want 2", got)
+	}
+	if got := (&Dispatch{}).TimeoutRetryLimit(); got != 2 {
+		t.Fatalf("absent: %d, want 2", got)
+	}
+	zero, five := 0, 5
+	if got := (&Dispatch{TimeoutRetries: &zero}).TimeoutRetryLimit(); got != 0 {
+		t.Fatalf("0: %d", got)
+	}
+	if got := (&Dispatch{TimeoutRetries: &five}).TimeoutRetryLimit(); got != 5 {
+		t.Fatalf("5: %d", got)
+	}
+	b, _ := json.Marshal(Dispatch{})
+	if strings.Contains(string(b), "timeoutRetries") {
+		t.Fatalf("absent field marshalled: %s", b)
+	}
+}

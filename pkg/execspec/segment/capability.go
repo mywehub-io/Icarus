@@ -30,6 +30,9 @@ func (c *Capability) HasPlanFormat(f int) bool { return containsInt(c.PlanFormat
 // HasArchiveFormat reports whether the pod reads and writes this archive format.
 func (c *Capability) HasArchiveFormat(f int) bool { return containsInt(c.ArchiveFormats, f) }
 
+// HasCheckpointFormat reports whether the pod writes and reads this checkpoint pointer format.
+func (c *Capability) HasCheckpointFormat(f int) bool { return containsInt(c.CheckpointFormats, f) }
+
 // CoversPluginTypes reports whether every given plugin type is in InlinePluginTypes, and returns the
 // first that is not.
 func (c *Capability) CoversPluginTypes(types []string) (string, bool) {

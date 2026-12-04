@@ -171,6 +171,9 @@ type Message struct {
 	// only, never on a dispatch. The success report copies them, with the Segment's id, plan hash
 	// and archive format, into the ResultMessage (contract §3.2).
 	SegmentRows []segment.NodeStatusRow `json:"segmentRows,omitempty"`
+	// SegmentResumedFromSeq is the checkpoint pointer seq a native segment resumed from, 0 for none
+	// (segments-and-arrays contract §6.5); withSegment copies it into ResultMessage.ResumedFromSeq.
+	SegmentResumedFromSeq int64 `json:"segmentResumedFromSeq,omitempty"`
 
 	// jsMsg holds the original JetStream message for acknowledgment (not serialized)
 	jsMsg jetstream.Msg `json:"-"`

@@ -40,6 +40,21 @@ type SegmentPlan struct {
 	Nodes          map[string]Node `json:"nodes"`           // every node of the graph exactly once, keyed by node id
 	Segments       []Segment       `json:"segments"`        // topological order of the segment graph
 	Loops          []Loop          `json:"loops,omitempty"` // from phase 11 (§10.7)
+	// TimeoutRetries is rules limits.timeoutRetries at publish: how many time budget overruns of one
+	// segment are retried before the run fails (contract §14.14). Absent means DefaultTimeoutRetries,
+	// so a plan built under the default keeps the hash it had before the field (decision 49 (a)).
+	TimeoutRetries *int `json:"timeoutRetries,omitempty"`
+}
+
+// DefaultTimeoutRetries is the number of budget overruns retried when a plan names none.
+const DefaultTimeoutRetries = 2
+
+// TimeoutRetryLimit reads TimeoutRetries, absent meaning DefaultTimeoutRetries.
+func TimeoutRetryLimit(v *int) int {
+	if v == nil || *v < 0 {
+		return DefaultTimeoutRetries
+	}
+	return *v
 }
 
 // Segment is a connected set of nodes Zeus dispatches as one message to one Elysium pod.

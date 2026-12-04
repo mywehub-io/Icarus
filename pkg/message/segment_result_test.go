@@ -35,3 +35,17 @@ func TestWithSegmentRowsOption(t *testing.T) {
 		t.Fatalf("rows not on the failed result: %+v", r)
 	}
 }
+
+// Phase 7c step 4: the seq a native segment resumed from reaches the result.
+func TestWithSegmentCopiesResumedFromSeq(t *testing.T) {
+	r := &ResultMessage{}
+	withSegment(r, &Message{Segment: &segment.Dispatch{SegmentID: "s1"}, SegmentResumedFromSeq: 4})
+	if r.ResumedFromSeq != 4 {
+		t.Fatalf("ResumedFromSeq %d, want 4", r.ResumedFromSeq)
+	}
+	r = &ResultMessage{}
+	withSegment(r, &Message{SegmentResumedFromSeq: 4})
+	if r.ResumedFromSeq != 0 {
+		t.Fatal("a v2 result took a resumed seq")
+	}
+}

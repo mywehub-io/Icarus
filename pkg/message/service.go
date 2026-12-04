@@ -1032,4 +1032,5 @@ func withSegment(r *ResultMessage, out *Message) {
 	r.PlanHash = out.Segment.PlanHash
 	r.ArchiveFormat = out.Segment.ArchiveFormat
 	r.Nodes = out.SegmentRows
+	r.ResumedFromSeq = out.SegmentResumedFromSeq
 }

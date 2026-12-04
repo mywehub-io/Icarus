@@ -46,6 +46,17 @@ type Dispatch struct {
 	BoundaryOutputs        []plan.BoundaryOutput `json:"boundaryOutputs"`
 	Loops                  []plan.Loop           `json:"loops,omitempty"`
 	ErrorHandlerDownstream bool                  `json:"errorHandlerDownstream,omitempty"`
+	// TimeoutRetries is SegmentPlan.TimeoutRetries; absent means plan.DefaultTimeoutRetries (phase 7c
+	// step 5, decision 49 (a)).
+	TimeoutRetries *int `json:"timeoutRetries,omitempty"`
+}
+
+// TimeoutRetryLimit is how many budget overruns of the segment are retried before the run fails.
+func (d *Dispatch) TimeoutRetryLimit() int {
+	if d == nil {
+		return plan.DefaultTimeoutRetries
+	}
+	return plan.TimeoutRetryLimit(d.TimeoutRetries)
 }
 
 // IsNative reports whether the native segment engine runs the segment.

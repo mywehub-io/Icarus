@@ -226,6 +226,18 @@ func CapabilitiesBucketConfig() jetstream.KeyValueConfig {
 	}
 }
 
+// CheckpointsBucketConfig is the configuration SEGMENT_CHECKPOINTS is created with
+// (workplans/segments-and-arrays contract §6.1): a segment's pointer lives 24 h without a write, one
+// value per key. Only Elysium pods use the bucket; the first to find it missing creates it.
+func CheckpointsBucketConfig() jetstream.KeyValueConfig {
+	return jetstream.KeyValueConfig{
+		Bucket:   "SEGMENT_CHECKPOINTS",
+		TTL:      24 * time.Hour,
+		History:  1,
+		Replicas: StreamReplicas(),
+	}
+}
+
 // TriggerStreamDuplicates is WORKFLOW_TRIGGERS' deduplication window. Hermes publishes each
 // trigger with its run_id as Nats-Msg-Id, and republishes one whose outcome was unknown under the
 // same id for most of this window; the server recognises the repeat only inside it. Hermes and
