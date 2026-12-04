@@ -9,8 +9,9 @@
 // the event id. Athena consumes the stream and appends each event to its organisation's hash
 // chain.
 //
-// Keep events small. The library caps an encoded Event at 1 KiB, trimming attrs and then
-// user_agent, and sets truncated when it does. No field may hold a name, an email address,
+// Keep events small. The library caps an encoded Event at 1 KiB. It cuts each field to its
+// own limit (user_agent to 256 characters), and sets truncated only when it then has to drop
+// attrs or user_agent to stay within that cap. No field may hold a name, an email address,
 // free text, a request or response body, a payload, an NHS number, a token or a secret.
 // Names are resolved when the event is read.
 //
@@ -55,14 +56,15 @@ message Event {
   bytes trace_id = 12;
   // Caller address, 4 or 16 bytes.
   bytes source_ip = 13;
-  // Caller user agent, cut to 64 characters.
+  // Caller user agent, cut to 256 characters. That cut does not set truncated.
   string user_agent = 14;
   // The authorisation check that decided the call, when there was one.
   Decision decision = 15;
   Producer producer = 16;
   // Typed per action: at most 6 keys, each value at most 64 characters, ids and enums only.
   map<string, string> attrs = 17;
-  // Set when the library trimmed attrs or user_agent to keep the event within its size cap.
+  // Set only when the library dropped attrs or user_agent to keep the event within 1 KiB.
+  // A field cut to its own limit (user_agent at 256 characters) does not set it.
   bool truncated = 18;
   Category category = 19;
 }

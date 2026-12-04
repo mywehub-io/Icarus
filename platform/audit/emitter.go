@@ -115,9 +115,10 @@ type Stats struct {
 
 // queued is an encoded event waiting for the worker.
 type queued struct {
-	data   []byte
-	msgID  string
-	failed bool
+	data         []byte
+	msgID        string
+	failed       bool
+	resourceName string
 }
 
 // Emitter publishes audit events. It is safe for concurrent use. A nil Emitter, like one from
@@ -354,13 +355,14 @@ func (e *Emitter) Emit(ctx context.Context, ev *auditpb.Event, mode Mode) {
 	if !ok {
 		return
 	}
+	name := ResourceNameFrom(ctx)
 	if mode == ModeAsync {
-		e.enqueue(&queued{data: data, msgID: msgID})
+		e.enqueue(&queued{data: data, msgID: msgID, resourceName: name})
 		return
 	}
 	if err := e.publish(context.WithoutCancel(ctx), data, msgID); err != nil {
 		e.logger.Debug("audit publish failed, queued for retry", zap.Error(err), zap.Uint64("seq", seq))
-		e.enqueue(&queued{data: data, msgID: msgID, failed: true})
+		e.enqueue(&queued{data: data, msgID: msgID, failed: true, resourceName: name})
 		return
 	}
 	e.countPublished()
@@ -504,7 +506,11 @@ func (e *Emitter) encode(ctx context.Context, in *auditpb.Event, seq uint64) (da
 func (e *Emitter) publish(ctx context.Context, data []byte, msgID string) error {
 	pctx, cancel := context.WithTimeout(ctx, e.opts.PublishTimeout)
 	defer cancel()
-	_, err := e.js.Publish(pctx, e.subject, data,
+	msg := &nats.Msg{Subject: e.subject, Data: data}
+	if name := ResourceNameFrom(ctx); name != "" {
+		msg.Header = nats.Header{ResourceNameHeader: []string{name}}
+	}
+	_, err := e.js.PublishMsg(pctx, msg,
 		jetstream.WithMsgID(msgID),
 		jetstream.WithExpectStream(e.opts.Stream))
 	return err
@@ -554,7 +560,11 @@ func (e *Emitter) deliver(q *queued) {
 			e.retried.Add(1)
 			e.metrics.retried(e.workerCtx)
 		}
-		err := e.publish(e.workerCtx, q.data, q.msgID)
+		ctx := e.workerCtx
+		if q.resourceName != "" {
+			ctx = WithResourceName(ctx, q.resourceName)
+		}
+		err := e.publish(ctx, q.data, q.msgID)
 		if err == nil {
 			e.countPublished()
 			return

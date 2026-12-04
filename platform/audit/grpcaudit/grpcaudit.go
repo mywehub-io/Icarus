@@ -311,20 +311,21 @@ func record(ctx context.Context, cfg Config, rec *hook.Recorder, principals hook
 	}
 
 	rec.Record(ctx, hook.Call{
-		Kind:      kind,
-		Entry:     entry,
-		Denied:    denied,
-		Outcome:   outcomeFor(code),
-		Code:      uint32(code),
-		Action:    cfg.Service + "." + methodName(fullMethod),
-		LimitKey:  fullMethod,
-		ActorID:   id.ActorID,
-		ActorType: id.ActorType,
-		ClientID:  id.ClientID,
-		RequestID: firstOf(md, mdIdempotencyKey, mdRequestID),
-		UserAgent: firstOf(md, mdGatewayUA, mdUserAgent),
-		SourceIP:  hook.SourceIP(firstOf(md, mdEnvoyExternal), md.Get(mdForwardedFor), peerAddr),
-		Snapshot:  snap,
+		Kind:          kind,
+		Entry:         entry,
+		Denied:        denied,
+		Outcome:       outcomeFor(code),
+		Code:          uint32(code),
+		Action:        cfg.Service + "." + methodName(fullMethod),
+		LimitKey:      fullMethod,
+		ActorID:       id.ActorID,
+		ActorType:     id.ActorType,
+		Authenticated: snap.Identity != nil && id.ActorID != "",
+		ClientID:      id.ClientID,
+		RequestID:     firstOf(md, mdIdempotencyKey, mdRequestID),
+		UserAgent:     firstOf(md, mdGatewayUA, mdUserAgent),
+		SourceIP:      hook.SourceIP(firstOf(md, mdEnvoyExternal), md.Get(mdForwardedFor), peerAddr),
+		Snapshot:      snap,
 	})
 }
 

@@ -21,6 +21,7 @@ type Collector struct {
 	jobID     string
 	resType   string
 	resID     string
+	resName   string
 	resSet    bool
 	attrs     map[string]string
 	reason    string
@@ -50,6 +51,9 @@ type Snapshot struct {
 	ResourceSet  bool
 	ResourceType string
 	ResourceID   string
+	// ResourceName is the resource's display name, kept off the hashed event. Empty when
+	// SetResourceName was not called.
+	ResourceName string
 	// Attrs holds at most MaxAttrs keys, the first ones set.
 	Attrs map[string]string
 	// Reason is a machine-readable reason code.
@@ -119,6 +123,22 @@ func SetResource(ctx context.Context, typ, id string) {
 	}
 }
 
+// SetResourceName records the resource's display name for the read-time ledger. It is not
+// written into the event: the emitter carries it in a NATS header, and Athena stores it beside
+// the chain. The name is stripped of controls and cut to MaxResourceNameLen. It does nothing
+// when ctx has no collector or the name is empty after that.
+func SetResourceName(ctx context.Context, name string) {
+	name = SanitizeResourceName(name)
+	if name == "" {
+		return
+	}
+	if c := CollectorFrom(ctx); c != nil {
+		c.mu.Lock()
+		c.resName = name
+		c.mu.Unlock()
+	}
+}
+
 // SetAttr records one typed attr: an id or an enum value, never free text, a name or a payload.
 // At most MaxAttrs distinct keys are kept; later new keys are ignored. It does nothing when ctx
 // has no collector.
@@ -175,6 +195,7 @@ func (c *Collector) Snapshot() Snapshot {
 		ResourceSet:  c.resSet,
 		ResourceType: c.resType,
 		ResourceID:   c.resID,
+		ResourceName: c.resName,
 		Reason:       c.reason,
 		Truncated:    c.truncated,
 	}
