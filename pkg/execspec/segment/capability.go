@@ -17,7 +17,11 @@ type Capability struct {
 	InlinePluginTypes []string `json:"inlinePluginTypes"`
 	ClassStreams      bool     `json:"classStreams"`     // its consumers on the three class streams are up
 	V2OnClassStreams  bool     `json:"v2OnClassStreams"` // phase 8
-	WrittenAtMs       int64    `json:"writtenAtMs"`
+	// NativeEngine is true when the pod runs segments on the native segment engine (phase 7b,
+	// decision 47). Absent on an older image, which Zeus then never sends a native segment. The
+	// version stays 1.
+	NativeEngine bool  `json:"nativeEngine,omitempty"`
+	WrittenAtMs  int64 `json:"writtenAtMs"`
 }
 
 // HasPlanFormat reports whether the pod runs this plan format.

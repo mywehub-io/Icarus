@@ -18,3 +18,20 @@ func TestWithSegmentCopiesIdentityAndRows(t *testing.T) {
 		t.Fatalf("segment fields not copied: %+v", r)
 	}
 }
+
+// Phase 7b step 6: a failed segment's rows reach its error result through WithSegmentRows.
+func TestWithSegmentRowsOption(t *testing.T) {
+	var o reportErrorOptions
+	WithSegmentRows(nil, []segment.NodeStatusRow{{NodeID: "a"}})(&o)
+	WithSegmentRows(&segment.Dispatch{SegmentID: "s1"}, nil)(&o)
+	if o.segment != nil {
+		t.Fatal("no dispatch or no rows must leave the result as it was")
+	}
+	rows := []segment.NodeStatusRow{{NodeID: "a", Status: "success"}, {NodeID: "b", Status: "failed", ErrorMessage: "x"}}
+	WithSegmentRows(&segment.Dispatch{SegmentID: "s1", PlanHash: "sha256:x", ArchiveFormat: 1}, rows)(&o)
+	r := NewResultMessage("e", "wf", "run", "s1", "failed")
+	withSegment(r, o.segment)
+	if r.SegmentID != "s1" || len(r.Nodes) != 2 || r.Nodes[1].Status != "failed" {
+		t.Fatalf("rows not on the failed result: %+v", r)
+	}
+}

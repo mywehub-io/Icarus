@@ -50,3 +50,38 @@ func TestDispatchScheduleDefault(t *testing.T) {
 		t.Fatal("ScheduleOrDefault")
 	}
 }
+
+func TestEngineAndNativeEngineRoundTrip(t *testing.T) {
+	var d Dispatch
+	if err := json.Unmarshal([]byte(`{"planFormat":3,"segmentId":"s"}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Engine != "" || d.IsNative() {
+		t.Fatal("an absent engine must read as stage 1")
+	}
+	b, _ := json.Marshal(d)
+	if strings.Contains(string(b), "engine") {
+		t.Fatalf("a stage 1 dispatch must not write engine: %s", b)
+	}
+	d.Engine = EngineNative
+	b, _ = json.Marshal(d)
+	var back Dispatch
+	if err := json.Unmarshal(b, &back); err != nil || !back.IsNative() {
+		t.Fatalf("native did not round trip: %s", b)
+	}
+
+	var c Capability
+	if err := json.Unmarshal([]byte(`{"version":1,"planFormats":[2,3]}`), &c); err != nil || c.NativeEngine {
+		t.Fatal("an absent nativeEngine must read as false")
+	}
+	b, _ = json.Marshal(c)
+	if strings.Contains(string(b), "nativeEngine") {
+		t.Fatalf("false nativeEngine must not be written: %s", b)
+	}
+	c.NativeEngine = true
+	b, _ = json.Marshal(c)
+	var cb Capability
+	if err := json.Unmarshal(b, &cb); err != nil || !cb.NativeEngine || cb.Version != 1 {
+		t.Fatalf("nativeEngine did not round trip: %s", b)
+	}
+}

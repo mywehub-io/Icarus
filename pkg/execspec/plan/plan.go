@@ -101,6 +101,11 @@ type Mapping struct {
 	Dest         []paths.Path `json:"dest"`
 	DataType     string       `json:"dataType"`
 	ValueType    string       `json:"valueType,omitempty"` // "", "BYTE", "RECORDS"
+	// Section is the source port's section as plan v2 carries it (FieldMapping.SourceSectionID:
+	// "default", "pluginError", "head_<slug>"), which today's input and skip rules read. Set from
+	// phase 7b so the native engine applies them unchanged; a plan built before has none, and Zeus
+	// sends its segments to stage 1 (agent decision, unattended run 03/12/2026, for review).
+	Section string `json:"section,omitempty"`
 }
 
 // ConnectionRef is a node's connection, the same fields as Zeus's executionplan.ConnectionDetails

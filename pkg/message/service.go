@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	sdkerrors "github.com/wehubfusion/Icarus/pkg/errors"
+	"github.com/wehubfusion/Icarus/pkg/execspec/segment"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.uber.org/zap"
@@ -778,6 +779,7 @@ func (s *MessageService) ReportError(ctx context.Context, executionID, workflowI
 		Detail:    detail,
 	})
 	resultMsg.Attempt = o.attempt
+	withSegment(resultMsg, o.segment)
 
 	// Publish error result to JetStream
 	if err := s.PublishResult(ctx, resultMsg); err != nil {
@@ -866,6 +868,20 @@ type ReportErrorOption func(*reportErrorOptions)
 type reportErrorOptions struct {
 	attempt int
 	final   bool
+	segment *Message // a failed plan v3 segment's identity and rows (WithSegmentRows)
+}
+
+// WithSegmentRows puts a failed plan v3 segment's identity and rows on the error result, as
+// ReportSuccess does for a segment that succeeded (contract §3.2; phase 7b step 6). The native
+// segment engine knows each node's outcome when a segment fails; without it a failed result
+// carries no rows. A nil dispatch or no rows leaves the result as it was.
+func WithSegmentRows(d *segment.Dispatch, rows []segment.NodeStatusRow) ReportErrorOption {
+	return func(o *reportErrorOptions) {
+		if d == nil || len(rows) == 0 {
+			return
+		}
+		o.segment = &Message{Segment: d, SegmentRows: rows}
+	}
 }
 
 // WithAttempt records the delivery attempt (JetStream NumDelivered) on the published result.
