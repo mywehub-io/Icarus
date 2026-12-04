@@ -47,11 +47,15 @@ type Call struct {
 	LimitKey  string
 	ActorID   string
 	ActorType auditpb.ActorType
-	ClientID  string
-	RequestID string
-	UserAgent string
-	SourceIP  []byte
-	Snapshot  audit.Snapshot
+	// Authenticated is true when the service's own authentication recorded the caller
+	// (SetIdentity) and that caller has an id. A fallback that only read the organisation
+	// the request named is not authenticated: that id may be forged.
+	Authenticated bool
+	ClientID      string
+	RequestID     string
+	UserAgent     string
+	SourceIP      []byte
+	Snapshot      audit.Snapshot
 }
 
 // Recorder turns a finished call into at most one event.
@@ -85,13 +89,13 @@ func Recorded(kind Kind, entry, denied bool) bool {
 //   - a sensitive read at an entry is recorded, ModeAsync;
 //   - anything else is not.
 //
-// A denial or any other failed call goes to the organisation's chain only when the caller named a
-// valid organisation id and at least one authorisation check granted something; otherwise it goes
-// to the platform chain with the claimed id in attrs, at most once a minute per claimed
-// organisation, source address and method. So a forged X-Client-Id on a call that fails before
-// any check can neither land in, nor flood, that organisation's chain. A call that succeeded is
-// recorded against the organisation it named. Any panic is logged and swallowed: audit never
-// fails the call.
+// A denial or any other failed call goes to the organisation's chain when the caller named a
+// valid organisation id and either an authorisation check granted something or the service's
+// own authentication recorded the caller. Otherwise it goes to the platform chain with the
+// claimed id in attrs, at most once a minute per claimed organisation, source address and
+// method. So a forged X-Client-Id on a call that fails before authentication can neither land
+// in, nor flood, that organisation's chain. A call that succeeded is recorded against the
+// organisation it named. Any panic is logged and swallowed: audit never fails the call.
 func (r *Recorder) Record(ctx context.Context, c Call) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -141,7 +145,7 @@ func (r *Recorder) Record(ctx context.Context, c Call) {
 	extra := map[string]string{}
 	org, valid := ClientIDBytes(c.ClientID)
 	failed := c.Denied || c.Outcome != auditpb.Outcome_OUTCOME_OK
-	trusted := valid && (!failed || s.Granted)
+	trusted := valid && (!failed || s.Granted || c.Authenticated)
 	if trusted {
 		ev.ClientId = org
 	} else if c.ClientID != "" {
@@ -161,6 +165,9 @@ func (r *Recorder) Record(ctx context.Context, c Call) {
 	ev.Attrs, cutAttrs = MergeAttrs(s.Attrs, extra)
 	ev.Truncated = ev.Truncated || cutAttrs
 
+	if s.ResourceName != "" {
+		ctx = audit.WithResourceName(ctx, s.ResourceName)
+	}
 	r.emitter.Emit(ctx, ev, mode)
 }
 
@@ -204,38 +211,75 @@ func ClientIDBytes(s string) ([]byte, bool) {
 	return id[:], true
 }
 
-// SourceIP picks the caller's address: x-envoy-external-address, else the last element of
-// x-forwarded-for, else the peer address. It returns 4 bytes for IPv4, 16 for IPv6, or nil.
+// SourceIP picks the caller's address. A public X-Envoy-External-Address is the edge
+// Envoy's view of the client and wins: a caller can put anything in X-Forwarded-For, and
+// that header is not trusted over it. A private envoy address is the previous pod in the
+// mesh, so the client is the rightmost public address in X-Forwarded-For (the one a proxy
+// appended; a spoofed address sits to its left). With no public address, the envoy address,
+// then the last forwarded address, then the peer, is kept so the record still names the hop.
+// It returns 4 bytes for IPv4, 16 for IPv6, or nil.
 func SourceIP(envoyExternal string, forwardedFor []string, peerAddr string) []byte {
+	if ip := publicIP(envoyExternal); ip != nil {
+		return ip
+	}
+	if ip := rightmostPublic(forwardedFor); ip != nil {
+		return ip
+	}
 	if ip := ParseIP(envoyExternal); ip != nil {
 		return ip
 	}
-	if n := len(forwardedFor); n > 0 {
-		parts := strings.Split(forwardedFor[n-1], ",")
-		if ip := ParseIP(parts[len(parts)-1]); ip != nil {
-			return ip
-		}
+	if ip := rightmostIP(forwardedFor); ip != nil {
+		return ip
 	}
 	return ParseIP(peerAddr)
 }
 
-// ParseIP parses an address with or without a port. It returns 4 bytes for IPv4 (including an
-// IPv4-mapped IPv6 address), 16 for IPv6, or nil.
-func ParseIP(s string) []byte {
-	s = strings.TrimSpace(s)
-	if s == "" {
+// publicIP parses s and returns it when it is a global unicast address that is not a
+// private, loopback or link-local range. Otherwise nil.
+func publicIP(s string) []byte {
+	addr, ok := parseAddr(s)
+	if !ok || !isPublicClient(addr) {
 		return nil
 	}
-	addr, err := netip.ParseAddr(s)
-	if err != nil {
-		host, _, splitErr := net.SplitHostPort(s)
-		if splitErr != nil {
-			return nil
-		}
-		if addr, err = netip.ParseAddr(host); err != nil {
-			return nil
+	return addrBytes(addr)
+}
+
+func rightmostPublic(values []string) []byte {
+	var found []byte
+	for _, addr := range forwardedAddrs(values) {
+		if isPublicClient(addr) {
+			found = addrBytes(addr)
 		}
 	}
+	return found
+}
+
+func rightmostIP(values []string) []byte {
+	var found []byte
+	for _, addr := range forwardedAddrs(values) {
+		found = addrBytes(addr)
+	}
+	return found
+}
+
+func forwardedAddrs(values []string) []netip.Addr {
+	var out []netip.Addr
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			if addr, ok := parseAddr(part); ok {
+				out = append(out, addr)
+			}
+		}
+	}
+	return out
+}
+
+func isPublicClient(addr netip.Addr) bool {
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() &&
+		!addr.IsLinkLocalUnicast() && !addr.IsLinkLocalMulticast()
+}
+
+func addrBytes(addr netip.Addr) []byte {
 	addr = addr.Unmap().WithZone("")
 	if addr.Is4() {
 		b := addr.As4()
@@ -243,6 +287,34 @@ func ParseIP(s string) []byte {
 	}
 	b := addr.As16()
 	return b[:]
+}
+
+// ParseIP parses an address with or without a port. It returns 4 bytes for IPv4 (including an
+// IPv4-mapped IPv6 address), 16 for IPv6, or nil.
+func ParseIP(s string) []byte {
+	addr, ok := parseAddr(s)
+	if !ok {
+		return nil
+	}
+	return addrBytes(addr)
+}
+
+func parseAddr(s string) (netip.Addr, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return netip.Addr{}, false
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		host, _, splitErr := net.SplitHostPort(s)
+		if splitErr != nil {
+			return netip.Addr{}, false
+		}
+		if addr, err = netip.ParseAddr(host); err != nil {
+			return netip.Addr{}, false
+		}
+	}
+	return addr.Unmap().WithZone(""), true
 }
 
 // IPString formats a 4 or 16 byte address, or returns "" for anything else.

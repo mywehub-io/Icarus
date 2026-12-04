@@ -9,8 +9,9 @@
 // the event id. Athena consumes the stream and appends each event to its organisation's hash
 // chain.
 //
-// Keep events small. The library caps an encoded Event at 1 KiB, trimming attrs and then
-// user_agent, and sets truncated when it does. No field may hold a name, an email address,
+// Keep events small. The library caps an encoded Event at 1 KiB. It cuts each field to its
+// own limit (user_agent to 256 characters), and sets truncated only when it then has to drop
+// attrs or user_agent to stay within that cap. No field may hold a name, an email address,
 // free text, a request or response body, a payload, an NHS number, a token or a secret.
 // Names are resolved when the event is read.
 //
@@ -246,14 +247,15 @@ type Event struct {
 	TraceId []byte `protobuf:"bytes,12,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	// Caller address, 4 or 16 bytes.
 	SourceIp []byte `protobuf:"bytes,13,opt,name=source_ip,json=sourceIp,proto3" json:"source_ip,omitempty"`
-	// Caller user agent, cut to 64 characters.
+	// Caller user agent, cut to 256 characters. That cut does not set truncated.
 	UserAgent string `protobuf:"bytes,14,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
 	// The authorisation check that decided the call, when there was one.
 	Decision *Decision `protobuf:"bytes,15,opt,name=decision,proto3" json:"decision,omitempty"`
 	Producer *Producer `protobuf:"bytes,16,opt,name=producer,proto3" json:"producer,omitempty"`
 	// Typed per action: at most 6 keys, each value at most 64 characters, ids and enums only.
 	Attrs map[string]string `protobuf:"bytes,17,rep,name=attrs,proto3" json:"attrs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Set when the library trimmed attrs or user_agent to keep the event within its size cap.
+	// Set only when the library dropped attrs or user_agent to keep the event within 1 KiB.
+	// A field cut to its own limit (user_agent at 256 characters) does not set it.
 	Truncated     bool     `protobuf:"varint,18,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	Category      Category `protobuf:"varint,19,opt,name=category,proto3,enum=audit.v1.Category" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields

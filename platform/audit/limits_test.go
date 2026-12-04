@@ -28,7 +28,7 @@ func TestCutKeepsUTF8Boundaries(t *testing.T) {
 }
 
 func TestEnforceLimitsCutsFieldsAndAttrs(t *testing.T) {
-	long := strings.Repeat("x", 200)
+	long := strings.Repeat("x", 400)
 	ev := &auditpb.Event{
 		Action:    long,
 		Reason:    long,
@@ -51,7 +51,7 @@ func TestEnforceLimitsCutsFieldsAndAttrs(t *testing.T) {
 	assert.Len(t, ev.Actor.Id, MaxActorIDLen)
 	assert.Len(t, ev.Attrs, MaxAttrs)
 	assert.NotContains(t, ev.Attrs, "g", "keys beyond the sixth, in sorted order, are dropped")
-	assert.True(t, ev.Truncated)
+	assert.False(t, ev.Truncated, "a field cut is not the size-cap trim")
 
 	ev = &auditpb.Event{Attrs: map[string]string{long: long}}
 	enforceLimits(ev)
@@ -59,7 +59,7 @@ func TestEnforceLimitsCutsFieldsAndAttrs(t *testing.T) {
 		assert.Len(t, k, MaxAttrKeyLen)
 		assert.Len(t, v, MaxAttrValueLen)
 	}
-	assert.True(t, ev.Truncated)
+	assert.False(t, ev.Truncated)
 
 	ev = &auditpb.Event{Action: "hermes.PublishWorkflow"}
 	enforceLimits(ev)

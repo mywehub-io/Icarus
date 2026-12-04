@@ -401,6 +401,29 @@ func TestFailedWriteWithoutGrantGoesToPlatformChain(t *testing.T) {
 	assert.NotContains(t, events[1].GetAttrs(), "claimed_client_id")
 }
 
+// A denial after the service authenticated the caller is that organisation's, even when no
+// authorisation check granted anything. Config.Identity alone is not authentication: the test
+// above keeps a metadata-only caller on the platform chain.
+func TestAuthenticatedDenialWithoutGrantGoesToOrganisationChain(t *testing.T) {
+	h := newHarness(t, Identity{})
+	err := h.call(entryCtx(), "CreateRunner", func(ctx context.Context) error {
+		audit.SetIdentity(ctx, audit.Identity{
+			ActorID:   "user-1",
+			ActorType: auditpb.ActorType_ACTOR_TYPE_USER,
+			ClientID:  orgID,
+		})
+		return status.Error(codes.PermissionDenied, "no")
+	})
+	require.Error(t, err)
+	events := h.events()
+	require.Len(t, events, 1)
+	org := uuid.MustParse(orgID)
+	assert.Equal(t, org[:], events[0].GetClientId())
+	assert.Equal(t, "user-1", events[0].GetActor().GetId())
+	assert.Equal(t, auditpb.Outcome_OUTCOME_DENIED, events[0].GetOutcome())
+	assert.NotContains(t, events[0].GetAttrs(), "claimed_client_id")
+}
+
 // IdentityRecorder, placed after the service's authentication, wins over Config.Identity, which
 // only sees the incoming metadata.
 func TestIdentityRecorderTakesPrecedence(t *testing.T) {
