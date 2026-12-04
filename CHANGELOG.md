@@ -13,6 +13,36 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: `pkg/egress`, one dial guard for destinations a workflow chooses
+
+- `public:` A new package, `pkg/egress`. `Control(allowLoopbackPort)` is a `net.Dialer` Control hook
+  that refuses a connection whose resolved address is in a refused class, with an `*egress.Error`
+  (`blocked by SSRF egress policy: <ip> is a <class> address`, not transient). `Refusal` returns the
+  class for an address, and `PortSet` builds the local-estate loopback port exception. It imports
+  only the standard library. Services with their own copy of this guard (Elysium's MLLP Send,
+  nyx-agent's TCP connection tester) can move to it.
+- `public:` Refused: loopback, link-local (cloud metadata), unspecified, multicast, Azure's platform
+  address `168.63.129.16`, carrier-grade NAT `100.64.0.0/10`, and reserved ranges (`0.0.0.0/8`,
+  `192.0.0.0/24`, the documentation ranges, `198.18.0.0/15`, `240.0.0.0/4`, `255.255.255.255`,
+  `fec0::/10`, `2001:db8::/32`, `100::/64`). Private ranges stay allowed.
+- `public:` An IPv6 address that carries an IPv4 one is judged by the IPv4 address inside: NAT64
+  (`64:ff9b::/96`), 6to4 (`2002::/16`) and Teredo (`2001::/32`, both its server and its client). Go
+  classifies these as ordinary global addresses, so `64:ff9b::a9fe:a9fe`, the metadata endpoint in
+  NAT64 form, would otherwise pass. The refusal names the address inside:
+  `... is a link-local address (NAT64 of 169.254.169.254)`. The NAT64 form of a public or private
+  address is allowed, so IPv6-only networks with NAT64 keep working. A local-use NAT64 address
+  (`64:ff9b:1::/48`) is refused whole, because where its IPv4 address sits depends on the network.
+  A loopback port exception never applies to an address inside a translation prefix.
+
+### Fixed: HTTP Client uses `pkg/egress`
+
+- `public:` The HTTP Client node's request and OAuth2 sign-in dial through `pkg/egress`, so they
+  now also refuse Azure's platform address, carrier-grade NAT, the reserved ranges and the
+  dangerous translated addresses above. A workflow that called one of these now fails at once with
+  a configuration error that is not retried.
+- `public:` `httpclient.EgressError` is now an alias of `egress.Error`; it gains a `Via` field, and
+  `errors.As` with it works as before. `AllowLoopbackPorts` is unchanged.
+
 ### Added: service-account passports
 
 - `public:` `pkg/passport` reads a request passport's `actor` claim: `person` (the default, so
