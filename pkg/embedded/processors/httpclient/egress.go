@@ -11,7 +11,8 @@ import (
 // author or trigger a workflow chooses where the host connects. The dial refuses the addresses that
 // reach the host itself or its platform rather than a system the workflow is meant to call:
 // loopback (the pod, its sidecars, the services beside a host-run process), link-local (cloud
-// instance metadata at 169.254.169.254), unspecified (0.0.0.0 dials the local host) and multicast.
+// instance metadata at 169.254.169.254), unspecified (0.0.0.0 dials the local host), multicast, and
+// the IPv6 prefixes that carry an IPv4 address inside them (NAT64, 6to4, Teredo).
 // The check runs on the resolved address of every connection, so a hostname that resolves to one of
 // them, or a redirect to one, is refused too.
 //
@@ -32,6 +33,19 @@ func (e *EgressError) Error() string {
 // which the runner otherwise retries as a dependency outage, but the same URL is refused every
 // time.
 func (e *EgressError) Transient() bool { return false }
+
+// translationPrefixes carry an IPv4 address inside an IPv6 one. netip classifies the wrapper, not
+// the address inside, so 64:ff9b::a9fe:a9fe, the NAT64 form of the metadata endpoint
+// 169.254.169.254, reads as an ordinary global address, and on a NAT64 network the gateway
+// delivers it there. They are refused outright rather than unwrapped: nothing a workflow
+// legitimately calls needs one. The same list as nyx-agent's HTTP guard (Olympus
+// nyx/agent/pkg/safehttp/guard.go translationPrefixes).
+var translationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),   // RFC 6052 NAT64 well-known prefix
+	netip.MustParsePrefix("64:ff9b:1::/48"), // RFC 8215 local-use NAT64
+	netip.MustParsePrefix("2002::/16"),      // RFC 3056 6to4
+	netip.MustParsePrefix("2001::/32"),      // RFC 4380 Teredo
+}
 
 var loopbackPorts atomic.Pointer[map[uint16]bool]
 
@@ -61,6 +75,11 @@ func refusal(ap netip.AddrPort) string {
 		return "link-local"
 	case a.IsMulticast():
 		return "multicast"
+	}
+	for _, p := range translationPrefixes {
+		if p.Contains(a) {
+			return "translated IPv4"
+		}
 	}
 	return ""
 }

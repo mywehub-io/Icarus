@@ -13,6 +13,16 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Fixed: HTTP Client refuses IPv6 addresses that carry an IPv4 one
+
+- `public:` The HTTP Client egress policy (`pkg/embedded/processors/httpclient/egress.go`) also
+  refuses NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo (`2001::/32`)
+  addresses, as `translated IPv4`, on every port. Go classifies these as ordinary global addresses,
+  so `64:ff9b::a9fe:a9fe`, the metadata endpoint in NAT64 form, passed the link-local check and on a
+  NAT64 network reached 169.254.169.254. The OAuth2 sign-in uses the same policy. The refusal reads
+  `blocked by SSRF egress policy: <ip> is a translated IPv4 address` and is not retried. The list
+  matches nyx-agent's guards and Elysium's MLLP Send node.
+
 ### Added: service-account passports
 
 - `public:` `pkg/passport` reads a request passport's `actor` claim: `person` (the default, so
