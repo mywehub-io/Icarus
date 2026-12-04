@@ -9,8 +9,9 @@
 // the event id. Athena consumes the stream and appends each event to its organisation's hash
 // chain.
 //
-// Keep events small. The library caps an encoded Event at 1 KiB, trimming attrs and then
-// user_agent, and sets truncated when it does. No field may hold a name, an email address,
+// Keep events small. The library caps an encoded Event at 1 KiB. It cuts each field to its
+// own limit (user_agent to 256 characters), and sets truncated only when it then has to drop
+// attrs or user_agent to stay within that cap. No field may hold a name, an email address,
 // free text, a request or response body, a payload, an NHS number, a token or a secret.
 // Names are resolved when the event is read.
 //
