@@ -96,30 +96,33 @@ func record(cfg Config, rec *hook.Recorder, r *http.Request, status int, col *au
 		return
 	}
 	var id grpcaudit.Identity
+	authenticated := false
 	switch snap := col.Snapshot(); {
 	case snap.Identity != nil:
 		// The service's own auth middleware recorded the caller with audit.SetIdentity.
 		id = *snap.Identity
+		authenticated = id.ActorID != ""
 	case cfg.Identity != nil:
 		id = cfg.Identity(r)
 	}
 	outcome, code := outcomeFor(status)
 	method := r.Method + " " + route
 	rec.Record(r.Context(), hook.Call{
-		Kind:      kind,
-		Entry:     entry,
-		Denied:    denied,
-		Outcome:   outcome,
-		Code:      uint32(code),
-		Action:    cfg.Service + "." + method,
-		LimitKey:  method,
-		ActorID:   id.ActorID,
-		ActorType: id.ActorType,
-		ClientID:  id.ClientID,
-		RequestID: firstHeader(r, "Idempotency-Key", "X-Request-Id"),
-		UserAgent: r.UserAgent(),
-		SourceIP:  hook.SourceIP(r.Header.Get("X-Envoy-External-Address"), r.Header.Values("X-Forwarded-For"), r.RemoteAddr),
-		Snapshot:  col.Snapshot(),
+		Kind:          kind,
+		Entry:         entry,
+		Denied:        denied,
+		Outcome:       outcome,
+		Code:          uint32(code),
+		Action:        cfg.Service + "." + method,
+		LimitKey:      method,
+		ActorID:       id.ActorID,
+		ActorType:     id.ActorType,
+		Authenticated: authenticated,
+		ClientID:      id.ClientID,
+		RequestID:     firstHeader(r, "Idempotency-Key", "X-Request-Id"),
+		UserAgent:     r.UserAgent(),
+		SourceIP:      hook.SourceIP(r.Header.Get("X-Envoy-External-Address"), r.Header.Values("X-Forwarded-For"), r.RemoteAddr),
+		Snapshot:      col.Snapshot(),
 	})
 }
 

@@ -42,6 +42,7 @@ var sideEffectPlugins = map[string]bool{
 	"plugin-ms-teams":      true,
 	"plugin-http-response": true, // sends the caller's reply
 	"plugin-stage-object":  true, // writes cross-run state
+	"plugin-mllp-send":     true, // sends an HL7 message to a remote MLLP listener
 }
 
 // writeActions are the actions (node_schemas.ACTION, apollo/scripts/node-schemas) that change

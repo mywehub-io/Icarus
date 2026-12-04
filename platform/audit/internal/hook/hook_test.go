@@ -9,10 +9,14 @@ import (
 
 func TestSourceIPPrecedence(t *testing.T) {
 	assert.Equal(t, []byte{203, 0, 113, 7},
-		SourceIP("203.0.113.7", []string{"198.51.100.1"}, "192.0.2.1:443"))
+		SourceIP("203.0.113.7", []string{"198.51.100.1"}, "192.0.2.1:443"),
+		"a public envoy address is the edge's client and wins over X-Forwarded-For")
+	assert.Equal(t, []byte{203, 0, 113, 9},
+		SourceIP("10.224.0.4", []string{"1.2.3.4, 203.0.113.9, 10.224.0.8"}, "10.224.0.4:443"),
+		"a private envoy address is the mesh hop; the rightmost public forwarded address is the client")
 	assert.Equal(t, []byte{198, 51, 100, 2},
 		SourceIP("", []string{"10.0.0.1", "198.51.100.1, 198.51.100.2"}, "192.0.2.1:443"),
-		"the last element of the last x-forwarded-for value")
+		"the rightmost public forwarded address")
 	assert.Equal(t, []byte{192, 0, 2, 1}, SourceIP("", nil, "192.0.2.1:443"))
 	assert.Equal(t, []byte{192, 0, 2, 1}, SourceIP("not-an-ip", []string{"junk"}, "192.0.2.1:443"))
 	assert.Nil(t, SourceIP("", nil, "bufconn"))

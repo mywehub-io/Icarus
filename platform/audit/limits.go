@@ -24,10 +24,13 @@ const (
 	MaxResourceIDLen   = 64
 	MaxActorIDLen      = 64
 	MaxRequestIDLen    = 64
-	MaxUserAgentLen    = 64
-	MaxAttrs           = 6
-	MaxAttrKeyLen      = 32
-	MaxAttrValueLen    = 64
+	// MaxUserAgentLen fits a normal browser user agent. A longer value is cut on a
+	// rune boundary. That cut is the field's own limit; truncated is set only when
+	// fitSize drops data to stay within MaxEventBytes.
+	MaxUserAgentLen = 256
+	MaxAttrs        = 6
+	MaxAttrKeyLen   = 32
+	MaxAttrValueLen = 64
 )
 
 // cut returns s as valid UTF-8 of at most max bytes, cut on a rune boundary, and whether it had
@@ -50,14 +53,12 @@ func cut(s string, max int) (string, bool) {
 	return s[:i], true
 }
 
-// enforceLimits cuts every limited field and the attrs map, and sets Truncated when anything was
-// shortened or removed.
+// enforceLimits cuts every limited field and the attrs map. It does not set Truncated:
+// that flag means fitSize dropped attrs or user_agent to stay within MaxEventBytes, not
+// that a field met its own limit.
 func enforceLimits(ev *auditpb.Event) {
-	t := false
 	apply := func(p *string, max int) {
-		var c bool
-		*p, c = cut(*p, max)
-		t = t || c
+		*p, _ = cut(*p, max)
 	}
 	apply(&ev.Action, MaxActionLen)
 	apply(&ev.Reason, MaxReasonLen)
@@ -87,21 +88,14 @@ func enforceLimits(ev *auditpb.Event) {
 		out := make(map[string]string, min(len(keys), MaxAttrs))
 		for _, k := range keys {
 			v := ev.Attrs[k]
-			ck, kc := cut(k, MaxAttrKeyLen)
-			cv, vc := cut(v, MaxAttrValueLen)
-			if kc || vc {
-				t = true
-			}
+			ck, _ := cut(k, MaxAttrKeyLen)
+			cv, _ := cut(v, MaxAttrValueLen)
 			if _, dup := out[ck]; dup || len(out) == MaxAttrs {
-				t = true
 				continue
 			}
 			out[ck] = cv
 		}
 		ev.Attrs = out
-	}
-	if t {
-		ev.Truncated = true
 	}
 }
 
