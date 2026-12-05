@@ -367,6 +367,34 @@ func TestSensitiveReadAtEntryIsRecordedAsync(t *testing.T) {
 	assert.Equal(t, auditpb.Category_CATEGORY_SENSITIVE_READ, h.events()[0].GetCategory())
 }
 
+// A failed create whose check was scoped to the organisation does not wear that organisation
+// as a resource id. The decision still names it. A check that named an instance is kept.
+func TestFailedCreateLeavesResourceIDEmpty(t *testing.T) {
+	h := newHarness(t, Identity{ActorID: "user-1", ActorType: auditpb.ActorType_ACTOR_TYPE_USER, ClientID: orgID})
+	require.Error(t, h.call(entryCtx(), "CreateThing", func(ctx context.Context) error {
+		audit.RecordDecision(ctx, "thing", "create", orgID, true)
+		return status.Error(codes.AlreadyExists, "exists")
+	}))
+	require.Error(t, h.call(entryCtx(), "DeleteThing", func(ctx context.Context) error {
+		audit.RecordDecision(ctx, "thing", "delete", "t-1", false)
+		return status.Error(codes.PermissionDenied, "no")
+	}))
+
+	events := h.events()
+	require.Len(t, events, 2)
+
+	created := events[0]
+	assert.Equal(t, auditpb.Outcome_OUTCOME_REFUSED, created.GetOutcome())
+	assert.Equal(t, "thing", created.GetResource().GetType())
+	assert.Empty(t, created.GetResource().GetId())
+	assert.Equal(t, orgID, created.GetDecision().GetResourceId())
+	assert.True(t, created.GetDecision().GetGranted())
+
+	deleted := events[1]
+	assert.Equal(t, "t-1", deleted.GetResource().GetId())
+	assert.Equal(t, "t-1", deleted.GetDecision().GetResourceId())
+}
+
 func TestFailedWriteOutcome(t *testing.T) {
 	h := newHarness(t, Identity{ActorID: "user-1", ClientID: orgID})
 	require.Error(t, h.call(entryCtx(), "CreateThing", func(context.Context) error {

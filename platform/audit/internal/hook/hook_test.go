@@ -5,6 +5,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/wehubfusion/Icarus/platform/audit"
+	"github.com/wehubfusion/Icarus/platform/audit/auditpb"
 )
 
 func TestSourceIPPrecedence(t *testing.T) {
@@ -47,6 +50,57 @@ func TestLastXFCCURIAndPrincipals(t *testing.T) {
 	assert.False(t, set.Contains("spiffe://cluster.local/ns/x/sa/other"))
 	assert.False(t, set.Contains(""))
 	assert.False(t, PrincipalSet(nil).Contains("spiffe://x"))
+}
+
+func TestEventResourceOnFailedCreate(t *testing.T) {
+	const org = "0b5b1b7e-6a43-4c0e-9a51-2f4f6b8e0d11"
+	orgDecision := func(typ string) *auditpb.Decision {
+		return &auditpb.Decision{ResourceType: typ, Action: "create", ResourceId: org, Granted: true}
+	}
+
+	// Every resource type: a failed create keeps the type and leaves the id empty.
+	// The organisation on the check is the scope, not an instance.
+	for _, typ := range []string{"workflow", "project", "schema", "connection", "runner", "terminology_server", "transformer"} {
+		c := Call{
+			ClientID: org,
+			Outcome:  auditpb.Outcome_OUTCOME_FAILED,
+			Snapshot: audit.Snapshot{Decision: orgDecision(typ)},
+		}
+		got := eventResource(c)
+		assert.Equal(t, typ, got.GetType(), typ)
+		assert.Empty(t, got.GetId(), typ)
+	}
+
+	refused := Call{ClientID: org, Outcome: auditpb.Outcome_OUTCOME_REFUSED, Snapshot: audit.Snapshot{Decision: orgDecision("workflow")}}
+	assert.Empty(t, eventResource(refused).GetId(), "a name conflict is still a create that did not happen")
+
+	denied := Call{Denied: true, ClientID: org, Outcome: auditpb.Outcome_OUTCOME_DENIED, Snapshot: audit.Snapshot{Decision: orgDecision("project")}}
+	assert.Equal(t, "project", eventResource(denied).GetType())
+	assert.Empty(t, eventResource(denied).GetId(), "a denied create names no instance")
+
+	instance := Call{Denied: true, ClientID: org, Outcome: auditpb.Outcome_OUTCOME_DENIED, Snapshot: audit.Snapshot{
+		Decision: &auditpb.Decision{ResourceType: "workflow", Action: "delete", ResourceId: "wf-1"},
+	}}
+	assert.Equal(t, "wf-1", eventResource(instance).GetId(), "a check that named an instance is kept")
+
+	ok := Call{ClientID: org, Outcome: auditpb.Outcome_OUTCOME_OK, Snapshot: audit.Snapshot{Decision: orgDecision("workflow")}}
+	assert.Equal(t, org, eventResource(ok).GetId(), "a success that named nothing still uses the organisation")
+
+	named := Call{ClientID: org, Outcome: auditpb.Outcome_OUTCOME_FAILED, Snapshot: audit.Snapshot{
+		ResourceSet: true, ResourceType: "audit_log", ResourceID: org, Decision: orgDecision("audit_log"),
+	}}
+	got := eventResource(named)
+	assert.Equal(t, "audit_log", got.GetType())
+	assert.Equal(t, org, got.GetId(), "SetResource wins, including when the resource is the organisation")
+
+	cleared := Call{ClientID: org, Outcome: auditpb.Outcome_OUTCOME_FAILED, Snapshot: audit.Snapshot{
+		ResourceSet: true, ResourceType: "workflow", Decision: orgDecision("workflow"),
+	}}
+	got = eventResource(cleared)
+	assert.Equal(t, "workflow", got.GetType())
+	assert.Empty(t, got.GetId(), "an explicit empty id is not filled from the check")
+
+	assert.Nil(t, eventResource(Call{Outcome: auditpb.Outcome_OUTCOME_FAILED}))
 }
 
 func TestMergeAttrsKeepsExtras(t *testing.T) {
