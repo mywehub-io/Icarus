@@ -20,7 +20,25 @@ type Capability struct {
 	// NativeEngine is true when the pod runs segments on the native segment engine (phase 7b,
 	// decision 47). Absent on an older image, which Zeus then never sends a native segment. The
 	// version stays 1.
-	NativeEngine bool  `json:"nativeEngine,omitempty"`
+	NativeEngine bool `json:"nativeEngine,omitempty"`
+	// InlineMemberTypes are the plugin types the pod's native engine runs as a non-entry member of a
+	// segment (phase 9 step 2): the embedded node types and the pipeline plugins it runs inline.
+	// InlinePluginTypes cannot say this: since phase 7c step 9 it also lists every type the pod runs
+	// as a segment's entry node. Absent on an older image, whose inline members are the embedded node
+	// types only (see RunsInline). The version stays 1.
+	InlineMemberTypes []string `json:"inlineMemberTypes,omitempty"`
+	// ConnectorStepInline is true when the pod's native engine completes a connector step whose end
+	// node is an inline member of a segment (planner.connectorSteps "inline", R12, segments-and-arrays
+	// phase 9 step 4). Absent on an older image, which Zeus then never sends such a plan. The end
+	// node's type in InlinePluginTypes does not say this: every native pod lists it there as an entry
+	// type. The version stays 1.
+	ConnectorStepInline bool `json:"connectorStepInline,omitempty"`
+	// TriggerEntry is true when the pod's native engine runs a segment entered at a trigger whose
+	// other members are plan v2 units folded in after it (planner.triggerJoins true, R13,
+	// segments-and-arrays phase 9 step 5). Absent on an older image, which Zeus then never sends a
+	// plan with such a segment. A trigger's plugin type in InlinePluginTypes does not say this: a pod
+	// lists every type its native engine runs there, entry types included. The version stays 1.
+	TriggerEntry bool  `json:"triggerEntry,omitempty"`
 	WrittenAtMs  int64 `json:"writtenAtMs"`
 }
 
@@ -46,6 +64,25 @@ func (c *Capability) CoversPluginTypes(types []string) (string, bool) {
 		}
 	}
 	return "", true
+}
+
+// RunsInline reports whether the pod runs a plugin type as a non-entry member of a segment: the
+// type is in InlinePluginTypes, and in InlineMemberTypes when the entry carries that list. An entry
+// without it was written by an image before phase 9 step 2, whose native engine runs only the embedded
+// node types inline: legacy says which those are.
+func (c *Capability) RunsInline(pluginType string, legacy func(pluginType string) bool) bool {
+	if _, ok := c.CoversPluginTypes([]string{pluginType}); !ok {
+		return false
+	}
+	if c.InlineMemberTypes == nil {
+		return legacy != nil && legacy(pluginType)
+	}
+	for _, t := range c.InlineMemberTypes {
+		if t == pluginType {
+			return true
+		}
+	}
+	return false
 }
 
 func containsInt(xs []int, x int) bool {

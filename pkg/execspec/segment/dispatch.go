@@ -46,6 +46,12 @@ type Dispatch struct {
 	BoundaryOutputs        []plan.BoundaryOutput `json:"boundaryOutputs"`
 	Loops                  []plan.Loop           `json:"loops,omitempty"`
 	ErrorHandlerDownstream bool                  `json:"errorHandlerDownstream,omitempty"`
+	// StepErrorReadOutside are the connector step end nodes of this segment whose SYSTEM error port a
+	// node of another segment reads (phase 9 step 4). Such an end node, run inline, records its step's
+	// error event as its output and the segment carries on, as an end node on its own segment does
+	// with errorHandlerDownstream. Computed by Zeus per dispatch; absent from older plans' dispatches,
+	// which hold no inline end node.
+	StepErrorReadOutside []string `json:"stepErrorReadOutside,omitempty"`
 	// TimeoutRetries is SegmentPlan.TimeoutRetries; absent means plan.DefaultTimeoutRetries (phase 7c
 	// step 5, decision 49 (a)).
 	TimeoutRetries *int `json:"timeoutRetries,omitempty"`

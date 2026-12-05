@@ -106,6 +106,11 @@ type Node struct {
 	ConnectorSlot string             `json:"connectorSlot,omitempty"`
 	ConnectorStep *ConnectorStepInfo `json:"connectorStep,omitempty"`
 	LoopID        string             `json:"loopId,omitempty"`
+	// FileOutputs are the node's record ports ("/data") the engine writes as records files whatever
+	// segment their readers are in: CSV Parse's /data (phase 9 step 2, contract §12 "CSV Parse inside
+	// a segment"). Every mapping that reads such a port is RECORDS. Absent on every other node, so a
+	// plan without one keeps its hash.
+	FileOutputs []string `json:"fileOutputs,omitempty"`
 }
 
 // Mapping is one link into a node, compiled at publish.
