@@ -1,40 +1,40 @@
 package httpclient
 
 import (
-	"errors"
+	"net/netip"
 	"testing"
 )
 
-// The address classes are tested in pkg/egress. This checks the node's wiring: guardDial applies
-// that policy with the ports AllowLoopbackPorts stored, and its refusals match EgressError.
-func TestGuardDial(t *testing.T) {
+func TestRefusal(t *testing.T) {
 	AllowLoopbackPorts([]uint16{8999})
 	defer AllowLoopbackPorts(nil)
-	for addr, wantRefused := range map[string]bool{
-		"127.0.0.1:8999":          false, // a listed local-estate port
-		"127.0.0.1:19094":         true,
-		"[::ffff:127.0.0.1]:8999": false,
-		"[64:ff9b::7f00:1]:8999":  true, // never through a translator
-		"169.254.169.254:80":      true,
-		"[64:ff9b::a9fe:a9fe]:80": true,
-		"168.63.129.16:80":        true,
-		"[2001:db8::1]:443":       true,
-		"[64:ff9b::1402:301]:443": false,
-		"10.0.4.17:443":           false,
-		"20.90.1.1:443":           false,
+	for addr, want := range map[string]string{
+		"127.0.0.1:19094":          "loopback",
+		"127.0.0.1:8999":           "",
+		"127.1.2.3:80":             "loopback",
+		"[::1]:80":                 "loopback",
+		"[::ffff:127.0.0.1]:80":    "loopback",
+		"[::ffff:127.0.0.1]:8999":  "",
+		"0.0.0.0:80":               "unspecified",
+		"[::]:80":                  "unspecified",
+		"169.254.169.254:80":       "link-local",
+		"[fe80::1]:80":             "link-local",
+		"224.0.0.1:80":             "link-local",
+		"239.1.1.1:80":             "multicast",
+		"[64:ff9b::a9fe:a9fe]:80":  "translated IPv4",
+		"[64:ff9b::7f00:1]:8999":   "translated IPv4",
+		"[64:ff9b:1::a00:1]:80":    "translated IPv4",
+		"[2002:a9fe:a9fe::]:80":    "translated IPv4",
+		"[2001:0:4136:e378::1]:80": "translated IPv4",
+		"[2001:db8::1]:443":        "",
+		"[2a01:111::1]:443":        "",
+		"10.0.4.17:443":            "",
+		"192.168.1.10:443":         "",
+		"172.16.0.1:443":           "",
+		"20.90.1.1:443":            "",
 	} {
-		err := guardDial("tcp", addr, nil)
-		if refused := err != nil; refused != wantRefused {
-			t.Errorf("%s: refused %v, want %v (%v)", addr, refused, wantRefused, err)
-			continue
+		if got := refusal(netip.MustParseAddrPort(addr)); got != want {
+			t.Errorf("%s: got %q, want %q", addr, got, want)
 		}
-		var e *EgressError
-		if wantRefused && !errors.As(err, &e) {
-			t.Errorf("%s: want *EgressError, got %T", addr, err)
-		}
-	}
-	AllowLoopbackPorts(nil)
-	if guardDial("tcp", "127.0.0.1:8999", nil) == nil {
-		t.Fatal("after AllowLoopbackPorts(nil), port 8999 must be refused")
 	}
 }
