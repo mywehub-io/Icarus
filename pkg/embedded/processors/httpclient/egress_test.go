@@ -21,8 +21,10 @@ func TestRefusal(t *testing.T) {
 		"[fe80::1]:80":             "link-local",
 		"224.0.0.1:80":             "link-local",
 		"239.1.1.1:80":             "multicast",
-		"[64:ff9b::a9fe:a9fe]:80":  "translated IPv4",
-		"[64:ff9b::7f00:1]:8999":   "translated IPv4",
+		"[64:ff9b::a9fe:a9fe]:80":  "link-local", // NAT64 of 169.254.169.254
+		"[64:ff9b::7f00:1]:8999":   "loopback",   // never the port exception through NAT64
+		"[64:ff9b::1402:301]:443":  "",           // NAT64 of 20.2.3.1
+		"[64:ff9b::a00:1]:443":     "",           // NAT64 of 10.0.0.1
 		"[64:ff9b:1::a00:1]:80":    "translated IPv4",
 		"[2002:a9fe:a9fe::]:80":    "translated IPv4",
 		"[2001:0:4136:e378::1]:80": "translated IPv4",

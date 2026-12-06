@@ -15,13 +15,15 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ### Fixed: HTTP Client refuses IPv6 addresses that carry an IPv4 one
 
-- `public:` The HTTP Client egress policy (`pkg/embedded/processors/httpclient/egress.go`) also
-  refuses NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo (`2001::/32`)
-  addresses, as `translated IPv4`, on every port. Go classifies these as ordinary global addresses,
-  so `64:ff9b::a9fe:a9fe`, the metadata endpoint in NAT64 form, passed the link-local check and on a
-  NAT64 network reached 169.254.169.254. The OAuth2 sign-in uses the same policy. The refusal reads
-  `blocked by SSRF egress policy: <ip> is a translated IPv4 address` and is not retried. The list
-  matches nyx-agent's guards and Elysium's MLLP Send node.
+- `public:` The HTTP Client egress policy (`pkg/embedded/processors/httpclient/egress.go`) judges a
+  NAT64 address (`64:ff9b::/96`) by the IPv4 address in its last 32 bits, and refuses local-use
+  NAT64 (`64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo (`2001::/32`) outright, as
+  `translated IPv4`, on every port. Go classifies these as ordinary global addresses, so
+  `64:ff9b::a9fe:a9fe`, the metadata endpoint in NAT64 form, passed the link-local check and on a
+  NAT64 network reached 169.254.169.254; it is now refused as `link-local`. The NAT64 form of a
+  public or private address is allowed, so IPv6-only networks with DNS64 keep working. The loopback
+  port exception never applies through NAT64. The OAuth2 sign-in uses the same policy. Refusals
+  are not retried. Elysium's MLLP Send node and nyx-agent's TCP tester apply the same rules.
 
 ### Added: service-account passports
 
