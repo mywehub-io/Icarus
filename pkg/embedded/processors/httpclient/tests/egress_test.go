@@ -98,6 +98,9 @@ func TestEgress_MetadataAndUnspecifiedAreRefused(t *testing.T) {
 		{"http://0.0.0.0:1/", "0.0.0.0"},
 		{"http://[::1]:1/", "::1"},
 		{"http://[::ffff:127.0.0.1]:1/", "127.0.0.1"}, // Go dials a mapped address as IPv4
+		// The metadata endpoint inside NAT64 and 6to4: netip reads both as global unicast.
+		{"http://[64:ff9b::a9fe:a9fe]/metadata/instance", "64:ff9b::a9fe:a9fe"},
+		{"http://[2002:a9fe:a9fe::]/", "2002:a9fe:a9fe::"},
 	} {
 		t.Run(tc.addr, func(t *testing.T) { requireRefused(t, getURL(t, tc.url), tc.addr) })
 	}

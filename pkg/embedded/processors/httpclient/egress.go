@@ -11,7 +11,8 @@ import (
 // author or trigger a workflow chooses where the host connects. The dial refuses the addresses that
 // reach the host itself or its platform rather than a system the workflow is meant to call:
 // loopback (the pod, its sidecars, the services beside a host-run process), link-local (cloud
-// instance metadata at 169.254.169.254), unspecified (0.0.0.0 dials the local host) and multicast.
+// instance metadata at 169.254.169.254), unspecified (0.0.0.0 dials the local host), multicast, and
+// the IPv6 prefixes that carry an IPv4 address inside them (NAT64, 6to4, Teredo).
 // The check runs on the resolved address of every connection, so a hostname that resolves to one of
 // them, or a redirect to one, is refused too.
 //
@@ -33,6 +34,22 @@ func (e *EgressError) Error() string {
 // time.
 func (e *EgressError) Transient() bool { return false }
 
+// translationPrefixes carry an IPv4 address inside an IPv6 one. netip classifies the wrapper, not
+// the address inside, so 64:ff9b::a9fe:a9fe, the NAT64 form of the metadata endpoint
+// 169.254.169.254, reads as an ordinary global address, and on a NAT64 network the gateway
+// delivers it there. These three are refused outright: nothing a workflow legitimately calls needs
+// one. The same list as Elysium's MLLP Send guard and nyx-agent's TCP tester.
+var translationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b:1::/48"), // RFC 8215 local-use NAT64: where the IPv4 sits varies
+	netip.MustParsePrefix("2002::/16"),      // RFC 3056 6to4
+	netip.MustParsePrefix("2001::/32"),      // RFC 4380 Teredo
+}
+
+// nat64 is the RFC 6052 well-known prefix, with the IPv4 address in its last 32 bits. On an
+// IPv6-only network DNS64 answers every IPv4-only host with one, so it is judged by that IPv4
+// address rather than refused: 64:ff9b::1402:301 (20.2.3.1) passes, 64:ff9b::a9fe:a9fe does not.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
 var loopbackPorts atomic.Pointer[map[uint16]bool]
 
 // AllowLoopbackPorts re-permits loopback destinations on these ports, and nothing else. It exists
@@ -49,11 +66,31 @@ func AllowLoopbackPorts(ports []uint16) {
 // refusal is why ap may not be dialed, or "" when it may.
 func refusal(ap netip.AddrPort) string {
 	a := ap.Addr().Unmap()
-	switch {
-	case a.IsLoopback():
+	if a.IsLoopback() {
 		if m := loopbackPorts.Load(); m != nil && (*m)[ap.Port()] {
 			return ""
 		}
+	}
+	if r := addrRefusal(a); r != "" {
+		return r
+	}
+	if nat64.Contains(a) {
+		b := a.As16()
+		// The loopback port exception never applies through a translator.
+		return addrRefusal(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	}
+	for _, p := range translationPrefixes {
+		if p.Contains(a) {
+			return "translated IPv4"
+		}
+	}
+	return ""
+}
+
+// addrRefusal is the refused class a belongs to, or "". It knows nothing of ports.
+func addrRefusal(a netip.Addr) string {
+	switch {
+	case a.IsLoopback():
 		return "loopback"
 	case a.IsUnspecified():
 		return "unspecified"
