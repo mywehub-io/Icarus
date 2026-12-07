@@ -220,9 +220,10 @@ func (v *Validator) validateValueIntoState(value interface{}, prop *Property, pa
 				}
 			}
 		default:
-			if ref, ok := fileref.Parse(value); ok {
-				// A byte value is a file reference: its length is the file's size, not a decoded string.
-				for _, e := range v.validateByteLength(ref.Size, prop.Validation, path) {
+			if size, ok := byteValueSize(value); ok {
+				// A byte value is a file reference, or a {files:[...]} list of them (what a BYTE mapping
+				// delivers for several files): its length is the size, not a decoded string.
+				for _, e := range v.validateByteLength(size, prop.Validation, path) {
 					if state.add(e) {
 						return
 					}
@@ -420,9 +421,9 @@ func (v *Validator) validateValue(value interface{}, prop *Property, path string
 		case []byte:
 			errors = append(errors, v.validateByte(string(val), prop.Validation, path)...)
 		default:
-			if ref, ok := fileref.Parse(value); ok {
-				// A byte value is a file reference: its length is the file's size, not a decoded string.
-				errors = append(errors, v.validateByteLength(ref.Size, prop.Validation, path)...)
+			if size, ok := byteValueSize(value); ok {
+				// A byte value is a file reference or a files list: its length is the size.
+				errors = append(errors, v.validateByteLength(size, prop.Validation, path)...)
 			} else {
 				errors = append(errors, contracts.ValidationError{
 					Path:    path,
@@ -745,4 +746,20 @@ func (v *Validator) validateObject(obj map[string]interface{}, prop *Property, p
 	}
 
 	return errors
+}
+
+// byteValueSize returns the size a non-string BYTE value stands for: a file reference's size, or the
+// total of a {files:[...]} list's sizes. ok is false for anything else.
+func byteValueSize(value interface{}) (int64, bool) {
+	if ref, ok := fileref.Parse(value); ok {
+		return ref.Size, true
+	}
+	if refs, _, ok := fileref.ParseFilesList(value); ok {
+		var total int64
+		for _, r := range refs {
+			total += r.Size
+		}
+		return total, true
+	}
+	return 0, false
 }

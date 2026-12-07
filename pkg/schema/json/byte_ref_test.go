@@ -72,3 +72,26 @@ func hasCode(errs []contracts.ValidationError, code string) bool {
 	}
 	return false
 }
+
+// A {files:[...]} list is the BYTE value a mapping delivers for several files (Olympus elysium
+// shared/files.go TrustedFiles): valid as BYTE, its length the files' total size.
+func TestValidateByteFilesList(t *testing.T) {
+	v := NewValidator()
+	s := byteRefSchema(2, 10)
+	list := func(sizes ...int64) map[string]interface{} {
+		items := []interface{}{}
+		for _, n := range sizes {
+			items = append(items, refValue(n))
+		}
+		return map[string]interface{}{"files": items}
+	}
+	if res := v.Validate(map[string]interface{}{"payload": list(3, 4)}, s); !res.Valid {
+		t.Fatalf("two files of 7 bytes in all should be valid: %v", res.Errors)
+	}
+	if res := v.Validate(map[string]interface{}{"payload": list(6, 6)}, s); res.Valid || !hasCode(res.Errors, "MAX_LENGTH") {
+		t.Fatalf("12 bytes in all: want MAX_LENGTH, got %v", res.Errors)
+	}
+	if res := v.Validate(map[string]interface{}{"payload": map[string]interface{}{"files": []interface{}{}}}, s); res.Valid {
+		t.Fatal("an empty files list is not a byte value")
+	}
+}

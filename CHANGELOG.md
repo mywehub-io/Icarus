@@ -13,6 +13,14 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Fixed: a BYTE field accepts a files list
+
+`pkg/schema/json`: a BYTE value may be a `{files:[...]}` list of file references, the form a BYTE
+mapping delivers for several files (Olympus `elysium/internal/plugins/shared/files.go`, `TrustedFiles`);
+its length is the files' total size. Before, only a single file reference passed, so a schema with a BYTE
+field fed by an SFTP or Blob download of several files refused the run with TYPE_MISMATCH. It had stayed
+hidden behind ANY, which Olympus stops offering (segments-and-arrays phase 10, Q18).
+
 ### Added: the plan v3 contract packages and message fields
 
 - `public:` New packages under `pkg/execspec` (workplans/segments-and-arrays contract §2 to §5, §8), the
