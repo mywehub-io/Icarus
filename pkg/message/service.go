@@ -1016,7 +1016,12 @@ func errorDetailOf(err error) *ErrorDetail {
 	if errors.As(err, &coded) {
 		detail.Code, detail.Message = coded.ErrorCode(), coded.RawMessage()
 	}
-	if detail == (ErrorDetail{}) {
+	var item interface{ ItemPath() []int }
+	if errors.As(err, &item) {
+		detail.ItemPath = item.ItemPath()
+	}
+	if detail.NodeID == "" && detail.NodeLabel == "" && detail.PluginType == "" && detail.Code == "" &&
+		detail.Message == "" && len(detail.ItemPath) == 0 {
 		return nil
 	}
 	return &detail

@@ -44,7 +44,18 @@ type SegmentPlan struct {
 	// segment are retried before the run fails (contract §14.14). Absent means DefaultTimeoutRetries,
 	// so a plan built under the default keeps the hash it had before the field (decision 49 (a)).
 	TimeoutRetries *int `json:"timeoutRetries,omitempty"`
+	// ParallelItems and ChunkItems are rules loops.parallelItems and loops.chunkItems at publish
+	// (contract §4), set only on a plan with Loops and only when they differ from DefaultParallelItems
+	// and DefaultChunkItems, so a plan built under the default rules keeps its hash (as TimeoutRetries).
+	ParallelItems int `json:"parallelItems,omitempty"`
+	ChunkItems    int `json:"chunkItems,omitempty"`
 }
+
+// DefaultParallelItems and DefaultChunkItems are the loop settings a plan or dispatch naming none uses.
+const (
+	DefaultParallelItems = 8
+	DefaultChunkItems    = 1000
+)
 
 // DefaultTimeoutRetries is the number of budget overruns retried when a plan names none.
 const DefaultTimeoutRetries = 2

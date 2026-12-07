@@ -3,6 +3,7 @@ package message
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -31,7 +32,21 @@ func TestErrorDetailOf(t *testing.T) {
 		t.Fatal("expected a detail")
 	}
 	want := ErrorDetail{NodeID: "n1", NodeLabel: "Reject order", PluginType: "plugin-error", Code: "E-42", Message: "bad order"}
-	if *d != want {
+	if !reflect.DeepEqual(*d, want) {
 		t.Fatalf("got %+v, want %+v", *d, want)
+	}
+}
+
+type itemErr struct{}
+
+func (itemErr) Error() string      { return "x failed on item [1, 0] of loop: boom" }
+func (itemErr) ErrorCode() string  { return "LOOP_ITEM_FAILED" }
+func (itemErr) RawMessage() string { return "x failed on item [1, 0] of loop: boom" }
+func (itemErr) ItemPath() []int    { return []int{1, 0} }
+
+func TestErrorDetailCarriesTheItemPath(t *testing.T) {
+	d := errorDetailOf(fmt.Errorf("wrapped: %w", itemErr{}))
+	if d == nil || d.Code != "LOOP_ITEM_FAILED" || !reflect.DeepEqual(d.ItemPath, []int{1, 0}) {
+		t.Fatalf("detail %+v", d)
 	}
 }

@@ -570,6 +570,9 @@ type ErrorDetail struct {
 	Code string `json:"code,omitempty"`
 	// Message is the failing node's own message, without the segment's wrapping text.
 	Message string `json:"message,omitempty"`
+	// ItemPath is the failing item's index per loop level, outermost first (segments-and-arrays
+	// contract §3.2, LOOP_ITEM_FAILED).
+	ItemPath []int `json:"item_path,omitempty"`
 }
 
 // NewResultMessage creates a new result message with timestamps

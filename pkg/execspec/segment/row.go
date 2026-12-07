@@ -39,10 +39,13 @@ type NodeStatusRow struct {
 	Retryable     bool   `json:"retryable,omitempty"`
 	ErrorItemPath []int  `json:"errorItemPath,omitempty"`
 
-	OutputDocument string       `json:"outputDocument,omitempty"` // fileref.DocumentPath(wf, run, node, "output")
-	OutputArchive  string       `json:"outputArchive,omitempty"`  // phase 7
-	ItemLines      string       `json:"itemLines,omitempty"`      // phase 11
-	Events         []EventValue `json:"events,omitempty"`
+	OutputDocument string `json:"outputDocument,omitempty"` // fileref.DocumentPath(wf, run, node, "output")
+	OutputArchive  string `json:"outputArchive,omitempty"`  // phase 7
+	ItemLines      string `json:"itemLines,omitempty"`      // phase 11
+	// LoopID is the plan node's LoopID (the innermost loop it runs in; a For each's parent loop), for
+	// Athena's RunNode.loop_id (contract §3.7). Phase 11.
+	LoopID string       `json:"loopId,omitempty"`
+	Events []EventValue `json:"events,omitempty"`
 }
 
 // EventValue is one typed event output (§3.4). An absent port is not fired.

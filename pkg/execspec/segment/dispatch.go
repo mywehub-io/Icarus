@@ -21,6 +21,7 @@ const (
 	CodeTimeBudget        = "SEGMENT_TIME_BUDGET_EXCEEDED"
 	CodeCheckpointRefused = "CHECKPOINT_MISMATCH"
 	CodeGivenUp           = "SEGMENT_GIVEN_UP"
+	CodeLoopItemFailed    = "LOOP_ITEM_FAILED" // phase 11, §11.4
 )
 
 // EngineNative is Dispatch.Engine for a segment the native segment engine runs (phase 7b).
@@ -40,12 +41,17 @@ type Dispatch struct {
 	Checkpoints    bool   `json:"checkpoints"`   // false until phase 7
 	// Engine is EngineNative when the native segment engine runs the segment; empty means stage 1
 	// (phase 7b, decision 47; empty is refused once phase 7c step 9 removes stage 1).
-	Engine                 string                `json:"engine,omitempty"`
-	Nodes                  []plan.Node           `json:"nodes"` // in Segment.NodeIDs order
-	EntryInputs            []plan.BoundaryRead   `json:"entryInputs"`
-	BoundaryOutputs        []plan.BoundaryOutput `json:"boundaryOutputs"`
-	Loops                  []plan.Loop           `json:"loops,omitempty"`
-	ErrorHandlerDownstream bool                  `json:"errorHandlerDownstream,omitempty"`
+	Engine          string                `json:"engine,omitempty"`
+	Nodes           []plan.Node           `json:"nodes"` // in Segment.NodeIDs order
+	EntryInputs     []plan.BoundaryRead   `json:"entryInputs"`
+	BoundaryOutputs []plan.BoundaryOutput `json:"boundaryOutputs"`
+	Loops           []plan.Loop           `json:"loops,omitempty"`
+	// ParallelItems and ChunkItems are the rules file's loops.parallelItems and loops.chunkItems at
+	// publish (contract §4), carried like Schedule because the engine never reads the rules file.
+	// Absent (0) means 8 and 1000. Set only on a dispatch with Loops.
+	ParallelItems          int  `json:"parallelItems,omitempty"`
+	ChunkItems             int  `json:"chunkItems,omitempty"`
+	ErrorHandlerDownstream bool `json:"errorHandlerDownstream,omitempty"`
 	// StepErrorReadOutside are the connector step end nodes of this segment whose SYSTEM error port a
 	// node of another segment reads (phase 9 step 4). Such an end node, run inline, records its step's
 	// error event as its output and the segment carries on, as an end node on its own segment does
