@@ -1,7 +1,9 @@
 package flatoutput
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -132,4 +134,48 @@ func TestPriorOutputsFromFlat(t *testing.T) {
 	if got := PriorOutputsFromFlat(flat); !reflect.DeepEqual(got, want) {
 		t.Fatalf("PriorOutputsFromFlat = %#v, want %#v", got, want)
 	}
+}
+
+// TestLongKeysSurvive pins bug 65: a flat path over 1000 characters used to be dropped without a log.
+// The key shapes match the e2e pin (tests/e2e/segments/test_edge_values.py, E2): an object output "obj"
+// holding a long key, plain and inside an indexed row.
+func TestLongKeysSurvive(t *testing.T) {
+	for _, n := range []int{512, 1000, 5000} {
+		long := strings.Repeat("k", n)
+		t.Run(fmt.Sprintf("%d characters", n), func(t *testing.T) {
+			flat := map[string]interface{}{
+				"n-/obj/" + long:               "v-long",
+				"n-/obj/short":                 "v-short",
+				"n-/rows[0]/" + long:           "r0",
+				"n-/rows[1]/" + long + "/leaf": "r1",
+			}
+			want := map[string]interface{}{
+				"obj": map[string]interface{}{long: "v-long", "short": "v-short"},
+				"rows": []interface{}{
+					map[string]interface{}{long: "r0"},
+					map[string]interface{}{long: map[string]interface{}{"leaf": "r1"}},
+				},
+			}
+			if got := ExtractNodeData(flat, "n"); !reflect.DeepEqual(got, want) {
+				t.Fatalf("ExtractNodeData lost or changed a long key: got keys %v", keysOf(got))
+			}
+			if got := PriorOutputsFromFlat(flat)["n"]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("PriorOutputsFromFlat lost or changed a long key: got keys %v", keysOf(got))
+			}
+		})
+	}
+}
+
+func keysOf(m map[string]interface{}) []string {
+	out := make([]string, 0, len(m))
+	for k, v := range m {
+		if sub, ok := v.(map[string]interface{}); ok {
+			for sk := range sub {
+				out = append(out, fmt.Sprintf("%s/%d chars", k, len(sk)))
+			}
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
 }

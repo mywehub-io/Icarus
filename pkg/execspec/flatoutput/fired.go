@@ -3,16 +3,42 @@ package flatoutput
 import "strings"
 
 // EventFired reports whether nodeID's event port endpoint fired in a segment's flat output (its
-// events payload), by plan v2's gate rule: the value read at the port is fired unless it is
-// absent, null, false or the empty string.
+// events payload).
 //
-// It is a copy of Zeus's rule (zeus/internal/application/services/workflow_execution_service.go,
-// eventValueFromFlatOutput and the checks in checkEventTriggerConditions; zeus/internal/utils
-// ExtractFromPath), so the segment engine's rows (workplans/segments-and-arrays contract §3.4) give
-// the answer Zeus gives on the same output. A Zeus test compares the two.
+// A condition branch port (endpoint "/true" or "/false", Simple Condition's two events) fired when
+// the branch carries a value: anything but absent or null. The node writes null on the branch it did
+// not take and its input on the one it took, so an empty string, false, 0 or {} carried by the taken
+// branch is still a fired branch.
+//
+// Every other port fires by plan v2's gate rule: the value read at the port is fired unless it is
+// absent, null, false or the empty string (a success envelope writes "error": false and
+// "errorDescription": "" for an error event that did not fire).
+//
+// Zeus applies this same function to plan v2 outputs (zeus/internal/application/services,
+// checkEventTriggerConditions), so the segment engine's rows and Zeus's gates agree.
 func EventFired(flat map[string]interface{}, nodeID, endpoint string) bool {
-	return truthy(eventValue(flat, nodeID, endpoint))
+	_, fired := EventValue(flat, nodeID, endpoint)
+	return fired
 }
+
+// EventValue returns the value read at nodeID's event port endpoint and whether it fired, by
+// EventFired's rule. The value is nil when nothing was found.
+func EventValue(flat map[string]interface{}, nodeID, endpoint string) (interface{}, bool) {
+	if IsBranchPort(endpoint) {
+		v := eventValueBy(flat, nodeID, endpoint, present)
+		return v, present(v)
+	}
+	v := eventValueBy(flat, nodeID, endpoint, truthy)
+	return v, truthy(v)
+}
+
+// IsBranchPort reports whether endpoint is a condition branch port: "/true" or "/false".
+func IsBranchPort(endpoint string) bool {
+	e := strings.Trim(endpoint, "/")
+	return e == "true" || e == "false"
+}
+
+func present(v interface{}) bool { return v != nil }
 
 func truthy(v interface{}) bool {
 	if v == nil {
@@ -27,18 +53,18 @@ func truthy(v interface{}) bool {
 	return true
 }
 
-func eventValue(flat map[string]interface{}, nodeID, endpoint string) interface{} {
+func eventValueBy(flat map[string]interface{}, nodeID, endpoint string, fired func(interface{}) bool) interface{} {
 	var v interface{}
 	if fields := ExtractNodeData(flat, nodeID); fields != nil {
 		v = extractFromPath(fields, endpoint)
 	}
 	if v == nil {
-		v = scanEventValue(flat, nodeID, endpoint)
+		v = scanEventValue(flat, nodeID, endpoint, fired)
 	}
 	return v
 }
 
-func scanEventValue(flat map[string]interface{}, nodeID, endpoint string) interface{} {
+func scanEventValue(flat map[string]interface{}, nodeID, endpoint string, fired func(interface{}) bool) interface{} {
 	if len(flat) == 0 || endpoint == "" {
 		return nil
 	}
@@ -57,7 +83,7 @@ func scanEventValue(flat map[string]interface{}, nodeID, endpoint string) interf
 		p := "/" + key[len(prefix):]
 		matched := p == terminal || strings.HasSuffix(p, terminal) || strings.HasSuffix(p, terminal+"]") ||
 			strings.HasSuffix(p, "/"+suffix) || strings.Contains(p, indexed) || strings.Contains(p, nested)
-		if !matched || !truthy(val) {
+		if !matched || !fired(val) {
 			continue
 		}
 		return val

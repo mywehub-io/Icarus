@@ -13,6 +13,19 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Fixed: a taken condition branch fires whatever it carries
+
+- `public:` `flatoutput.EventFired`: a condition branch port (`/true`, `/false`) fires when the branch
+  carries any value but null, so a true branch carrying `""`, `false`, `0` or `{}` is fired. Other ports
+  keep the rule "absent, null, false and the empty string are not fired".
+- `public:` `flatoutput.EventValue` (new) returns the value read at an event port and whether it
+  fired; `flatoutput.IsBranchPort` (new) names the two branch ports.
+
+### Fixed: a flat path over 1,000 characters is no longer dropped
+
+- `public:` `flatoutput.ExtractNodeData` and `PriorOutputsFromFlat` keep a field whose flat path is over
+  1,000 characters; before, `setValueWithIndices` returned without writing it.
+
 ### Fixed: a BYTE field accepts a files list
 
 `pkg/schema/json`: a BYTE value may be a `{files:[...]}` list of file references, the form a BYTE

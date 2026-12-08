@@ -126,12 +126,9 @@ func setValueWithIndices(result map[string]interface{}, path string, value inter
 		return
 	}
 
-	// Safety check: prevent infinite recursion
-	if len(path) > 1000 {
-		// Path too long, likely a bug
-		return
-	}
-
+	// No length cap: a path of any length is a real field (a 1,000-character key is valid JSON). Recursion
+	// cannot run away: each recursive call below takes "name[i]" (at least 3 bytes) off the front of the
+	// path, so the depth is at most len(path)/3 — the nesting the flattener already walked to build it.
 	// Find the first [index] notation (manual search - faster than strings.Index)
 	bracketIdx := -1
 	for i := 0; i < len(path); i++ {
