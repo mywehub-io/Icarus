@@ -95,6 +95,18 @@ type Options struct {
 	DefaultTTL time.Duration
 	// Logger receives fail-open warnings and renewal failures. Default: no logging.
 	Logger *zap.Logger
+	// Passports, when set and enabled, runs every job under passports. Begin sends Iris the
+	// request passport RequestPassport returns, in place of the service token and with no
+	// X-Client-Id, and fails closed whatever Spec.FailClosed says: with no job there is no job
+	// passport, so the work could not be done. Renew sends the job's passport. JobPassport and
+	// OutgoingContext give the job's work its passport. Nil, or a client with no Cerberus
+	// connection, keeps today's behaviour: the service token on every Iris call.
+	Passports JobPassports
+	// RequestPassport returns the request passport of the person whose request Begin serves: the
+	// bearer the service received, with or without its "Bearer " prefix. Used only with
+	// Passports; Begin refuses (ErrNoPassport) when it is nil, fails, or returns a token that is
+	// not a request passport.
+	RequestPassport TokenSource
 }
 
 // Coordinator creates Iris jobs and publishes their updates. It is safe for concurrent use.
@@ -143,6 +155,9 @@ func NewCoordinator(iris grpc.ClientConnInterface, nc *nats.Conn, tokens TokenSo
 	if opts.Producer == "" {
 		c.logger.Error("jobs coordinator disabled: Options.Producer is empty")
 		return c
+	}
+	if c.PassportsEnabled() && opts.RequestPassport == nil {
+		c.logger.Error("jobs run under passports but Options.RequestPassport is not set: every Begin is refused")
 	}
 	if iris == nil || nc == nil {
 		return c
@@ -207,7 +222,15 @@ type JobRef struct {
 //
 // It retries once, with the same request key, on Unavailable or DeadlineExceeded, and records
 // the job id on the request's audit collector.
+//
+// With passports on (Options.Passports) it fails closed whatever s.FailClosed says, and sends
+// Iris the person's request passport: when there is none it returns an error wrapping
+// ErrNoPassport without calling Iris.
 func (c *Coordinator) Begin(ctx context.Context, s Spec) (*Op, error) {
+	passports := c.PassportsEnabled()
+	if passports {
+		s.FailClosed = true
+	}
 	if s.RequestKey == "" {
 		if !s.AllowRandomKey {
 			return nil, ErrMissingRequestKey
@@ -257,11 +280,19 @@ func (c *Coordinator) Begin(ctx context.Context, s Spec) (*Op, error) {
 		req.Data = data
 	}
 
+	call := caller{clientID: s.ClientID, tokens: c.tokens}
+	if passports {
+		passport, err := c.requestPassport(ctx)
+		if err != nil {
+			return nil, err
+		}
+		call = caller{bearer: passport}
+	}
 	resp := &iriswire.CreateJobWithLeaseResponse{}
-	err := c.invoke(ctx, MethodCreateJobWithLease, c.opts.CreateTimeout, s.ClientID, req, resp)
+	err := c.invoke(ctx, MethodCreateJobWithLease, c.opts.CreateTimeout, call, req, resp)
 	if retryable(err) {
 		resp = &iriswire.CreateJobWithLeaseResponse{}
-		err = c.invoke(ctx, MethodCreateJobWithLease, c.opts.CreateTimeout, s.ClientID, req, resp)
+		err = c.invoke(ctx, MethodCreateJobWithLease, c.opts.CreateTimeout, call, req, resp)
 	}
 	if err != nil {
 		if jobID, ok := alreadyCompletedJobID(err); ok {
@@ -299,7 +330,9 @@ func (c *Coordinator) unavailable(s Spec, noop *Op, cause error) (*Op, error) {
 
 // Renew extends every lease the job holds, for ttl (zero means Options.DefaultTTL). renewed is
 // false when the lease was already lost. A failure or a lost lease is logged; callers treat both
-// as best effort. A ref with no job id does nothing.
+// as best effort. A ref with no job id does nothing. With passports on it sends the job's
+// passport, and with none to be had it returns an error wrapping ErrNoPassport without calling
+// Iris.
 func (c *Coordinator) Renew(ctx context.Context, ref JobRef, ttl time.Duration) (renewed bool, err error) {
 	if ref.JobID == "" {
 		return false, nil
@@ -315,8 +348,17 @@ func (c *Coordinator) Renew(ctx context.Context, ref JobRef, ttl time.Duration) 
 		JobId:      ref.JobID,
 		TtlSeconds: int32(ttl / time.Second),
 	}
+	call := caller{clientID: ref.ClientID, tokens: c.tokens}
+	if c.PassportsEnabled() {
+		passport, err := c.JobPassport(ctx, ref)
+		if err != nil {
+			c.logger.Warn("lease not renewed: no job passport", zap.String("job_id", ref.JobID), zap.Error(err))
+			return false, err
+		}
+		call = caller{bearer: passport}
+	}
 	resp := &iriswire.RenewResourceLockResponse{}
-	if err := c.invoke(ctx, MethodRenewResourceLock, c.opts.RenewTimeout, ref.ClientID, req, resp); err != nil {
+	if err := c.invoke(ctx, MethodRenewResourceLock, c.opts.RenewTimeout, call, req, resp); err != nil {
 		c.logger.Warn("lease renewal failed", zap.String("job_id", ref.JobID), zap.Error(err))
 		return false, err
 	}
@@ -393,19 +435,33 @@ func (c *Coordinator) publish(ctx context.Context, msg *iriswire.JobUpdateMessag
 	return nil
 }
 
-// invoke makes one Iris call with its own timeout and the service token.
-func (c *Coordinator) invoke(ctx context.Context, method string, timeout time.Duration, clientID string, req, resp any) error {
+// caller is who an Iris call says it is: a passport (bearer), sent alone because it names its
+// organisation, or else the service token from tokens with the X-Client-Id clientID.
+type caller struct {
+	bearer   string
+	tokens   TokenSource
+	clientID string
+}
+
+// invoke makes one Iris call with its own timeout, as call. A passport goes out on outgoing
+// metadata of its own, so nothing the service was going to send onward (a person's authorization,
+// an X-Client-Id) rides along with it.
+func (c *Coordinator) invoke(ctx context.Context, method string, timeout time.Duration, call caller, req, resp any) error {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if c.tokens != nil {
-		tok, err := c.tokens(cctx)
+	if call.bearer != "" {
+		pctx := metadata.NewOutgoingContext(cctx, metadata.Pairs("authorization", "Bearer "+call.bearer))
+		return c.iris.Invoke(pctx, method, req, resp)
+	}
+	if call.tokens != nil {
+		tok, err := call.tokens(cctx)
 		if err != nil {
 			return fmt.Errorf("jobs: service token: %w", err)
 		}
 		cctx = metadata.AppendToOutgoingContext(cctx, "authorization", "Bearer "+tok)
 	}
-	if clientID != "" {
-		cctx = metadata.AppendToOutgoingContext(cctx, "x-client-id", clientID)
+	if call.clientID != "" {
+		cctx = metadata.AppendToOutgoingContext(cctx, "x-client-id", call.clientID)
 	}
 	return c.iris.Invoke(cctx, method, req, resp)
 }

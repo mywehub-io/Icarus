@@ -124,6 +124,57 @@ hidden behind ANY, which Olympus stops offering (segments-and-arrays phase 10, Q
   host counts them through `runtime.SetAmbiguousOutputKeyHook`; `runtime.ReportAmbiguousOutputKeys`
   does the same for output a host flattens itself. Outputs and results are unchanged.
 
+### Added: runner certificates
+
+- `public:` A new package, `pkg/svid`. `FromEnv(ctx, prefix, opts)` reads a switch
+  (`<prefix>ENABLED`) and, when it is on, loads the Runner's SPIFFE client certificate from Key
+  Vault (secret `svid--pem`, in the NATS credentials vault by default) or from a file. `Parse`
+  refuses a PEM that is not the certificate, the runner CA and a matching PKCS #8 key, or whose
+  certificate does not carry one `spiffe://<trust domain>/runner/<id>` URI, allow client
+  authentication, or verify against the CA beside it. `Source.Run` reads it again every 5 minutes
+  and keeps the last good certificate while a read fails. `Source.TLSConfig()` presents the current
+  certificate on every handshake through `GetClientCertificate`, and fails the handshake once the
+  certificate held has expired. With the switch off `FromEnv` returns nil and nothing changes.
+- `public:` `pkg/svid` also has `DeploymentHeader` (`x-wehub-deployment-id`), `WithDeployment`, gRPC
+  client interceptors and an HTTP round tripper that send it on calls whose context carries a
+  deployment id.
+- `public:` `pkg/passport` reads run passports (`TypeRun`, `ptype` `run`), which Cerberus issues a
+  Runner at the internal gateway: `runner`, `dep` and `refs` are required, `org` must be a UUID,
+  `sub` must equal `dep`, and `uid` and `actor` are refused. `Identity` gains `Runner`, `Deployment`
+  and `References`, and `Identity.ReferencesResource(type, id)`. Before this a service refused a run
+  passport as malformed.
+
+### Added: passports client
+
+- `public:` A new package, `platform/passports`. `Client.Job(ctx, jobID)` asks Cerberus for a job
+  passport (`cerberus.PassportService/IssueJobPassport`) while the service executes an Iris job;
+  `Client.Maintenance(ctx, purpose)` asks for a maintenance passport. The call carries no token and
+  no X-Client-Id, because Cerberus names the caller by its mesh identity. A passport is reused
+  until half its lifetime has passed, concurrent callers share one call, and expired passports are
+  dropped. When Cerberus cannot be reached (`Unavailable`, `DeadlineExceeded`) the passport issued
+  earlier is sent while it has at least two minutes left; a refusal, such as a finished job, never
+  falls back. `NewClient(nil, ...)` returns `ErrDisabled` from every call, so a service can wire
+  it before Cerberus is configured.
+- `internal:` `platform/passports/cerberuswire`: the Cerberus passport messages under package
+  `wehub.platform.cerberuswire.v1`, called by full method name, with a test that fails on drift
+  from the Cerberus protos.
+
+### Added: jobs run under passports
+
+- `public:` `platform/jobs` can run jobs under passports. Set `Options.Passports` (a
+  `*passports.Client`, or anything with `Enabled` and `Job`) and `Options.RequestPassport` (the
+  bearer of the request `Begin` serves). `Begin` then sends Iris the person's request passport, with
+  no service token and no X-Client-Id, and refuses with `ErrNoPassport` without calling Iris when
+  the bearer is not a request passport. It fails closed whatever `Spec.FailClosed` says, because
+  work with no job has no job passport. `Renew` sends the job's passport. The new
+  `Coordinator.JobPassport(ctx, ref)` and `Coordinator.OutgoingContext(ctx, ref)` give the job's
+  work its passport, in place of the person's token or the service's own; with none to be had they
+  return `ErrNoPassport`, keeping Cerberus's gRPC status, and the work must not go ahead.
+  `PassportsEnabled` reports which mode the coordinator is in.
+- `public:` With `Options.Passports` nil, or a passports client made with no Cerberus connection,
+  nothing changes: every Iris call carries the service token and X-Client-Id as before,
+  `JobPassport` returns `ErrPassportsOff`, and `OutgoingContext` returns the context unchanged.
+
 ### Fixed: HTTP Client refuses IPv6 addresses that carry an IPv4 one
 
 - `public:` The HTTP Client egress policy (`pkg/embedded/processors/httpclient/egress.go` in v0.43.1;

@@ -4,6 +4,8 @@
 
 - publish audit events to a NATS JetStream stream, one event per API call; and
 - create Iris jobs with their resource lease, and publish the jobs' updates.
+- ask Cerberus for the job and maintenance passports a service sends when no person's request is
+  behind its call.
 
 The packages are part of the root Icarus module and ship in its `vX.Y.Z` releases. Until
 Icarus v0.40.0 they were a nested module with its own `platform/vX.Y.Z` tags (the last is
@@ -20,8 +22,10 @@ requirement when it moves to v0.40.0 or later; with both required, the build fai
 | `audit/grpcaudit` | `UnaryServerInterceptor`, the hook at the gRPC API layer, plus `EntryMarker` and `HeaderMatcher` for the gRPC-Gateway and `Classify`. |
 | `audit/grpcaudit/grpcaudittest` | `AssertAllClassified`, for a test in each service that fails when an RPC is unclassified. |
 | `audit/httpaudit` | The same rules as `net/http` middleware, for a service that does not serve gRPC. |
-| `jobs` | `Coordinator`: creates a job and its lease in Iris (`Begin`), then publishes running, progress and terminal updates (`Op`), with stateless `PublishStatus` and `Renew` for Temporal activities. |
+| `jobs` | `Coordinator`: creates a job and its lease in Iris (`Begin`), then publishes running, progress and terminal updates (`Op`), with stateless `PublishStatus` and `Renew` for Temporal activities. With `Options.Passports` set it runs jobs under passports: `Begin` sends the person's request passport and fails closed, `Renew` sends the job passport, and `JobPassport` and `OutgoingContext` give the job's work its passport. |
 | `jobs/iriswire` | Go code for a copy of the Iris messages the client needs (`proto/iriswire/v1/iriswire.proto`), under a separate proto package so it never collides with a service's own generated Iris code. |
+| `passports` | `Client`: asks Cerberus for a job passport (`Job`) while the service executes an Iris job, or a maintenance passport (`Maintenance`) for housekeeping, and reuses each until half its lifetime has passed. The call carries no token: Cerberus names the caller by its mesh identity. |
+| `passports/cerberuswire` | Go code for a copy of the Cerberus passport messages (`proto/cerberuswire/v1/cerberuswire.proto`), under a separate proto package for the same reason as `jobs/iriswire`. |
 
 ## What gets audited
 
@@ -65,8 +69,8 @@ Tests in this directory (`module_test.go`) enforce each of these.
 - **A short dependency list.** The packages import only from the modules listed in
   `module_test.go`; `nats-server` and `testify` stay in tests.
 - **Nothing sensitive.** Icarus is public through the Go module proxy, so it holds no
-  secrets, hostnames or environment values. Services pass their own service token through
-  `jobs.TokenSource`.
+  secrets, hostnames or environment values. Services pass their own service token, and the
+  request passport they received, through `jobs.TokenSource`.
 - **No stream ownership.** Neither the audit emitter nor the jobs coordinator creates or updates
   a stream. A missing stream is a publish failure, counted and logged.
 
