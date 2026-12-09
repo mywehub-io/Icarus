@@ -76,7 +76,8 @@ func TestPassportRefusals(t *testing.T) {
 		"job without kind":       `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"job","job":"JOB-1","org":"` + org + `"}`,
 		"maintenance with org":   `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"maintenance","svc":"s","purpose":"p","org":"` + org + `"}`,
 		"maintenance no purpose": `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"maintenance","svc":"s"}`,
-		"run, not supported yet": `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"run","org":"` + org + `"}`,
+		"unknown type":           `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"batch","org":"` + org + `"}`,
+		"run without its claims": `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"run","org":"` + org + `"}`,
 	}
 	for name, js := range cases {
 		id, err := cfg.Identity(claims(t, js))
@@ -192,5 +193,97 @@ func TestRequestPassportActor(t *testing.T) {
 		if id, err := cfg.Identity(claims(t, js)); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: %+v %v", name, id, err)
 		}
+	}
+}
+
+const (
+	runner     = "7b3e1f2a-0c4d-4e5f-8a6b-7c8d9e0f1a2b"
+	deployment = "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+)
+
+// runPassport is the shape Cerberus issues at the internal gateway (cerberus/internal/domain
+// PassportClaims): sub and dep the deployment, svc the runner's SPIFFE id, runner, org and refs.
+func runPassport(edit func(m map[string]any)) map[string]any {
+	m := map[string]any{
+		"iss": issuer, "aud": []any{"wehub-platform"}, "sub": deployment, "iat": 1764499400.0, "nbf": 1764499400.0,
+		"exp": 1764500000.0, "jti": "j-run", "ptype": "run", "svc": "runners.uat.mywehub.io/runner/" + runner,
+		"org": org, "runner": runner, "dep": deployment,
+		"refs": []any{
+			map[string]any{"type": "connection", "id": "conn-1"},
+			map[string]any{"type": "schema", "id": "schema-1"},
+		},
+	}
+	if edit != nil {
+		edit(m)
+	}
+	return m
+}
+
+func TestRunPassport(t *testing.T) {
+	// Decoded from JSON, as a JWT library hands the claims over.
+	js, err := json.Marshal(runPassport(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := cfg.Identity(claims(t, string(js)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !id.Passport || id.Type != TypeRun || id.Organization != org || id.Runner != runner ||
+		id.Deployment != deployment || id.UserID != "" || id.NamesPerson() || id.AppOnly ||
+		id.Service != "runners.uat.mywehub.io/runner/"+runner || len(id.References) != 2 {
+		t.Errorf("run %+v", id)
+	}
+	if !id.ReferencesResource("schema", "schema-1") || !id.ReferencesResource("connection", "conn-1") ||
+		id.ReferencesResource("schema", "conn-1") || id.ReferencesResource("transformer", "") {
+		t.Errorf("references %+v", id.References)
+	}
+	// The organisation is the passport's; a header may only repeat it.
+	if got, err := Organization(id, ""); err != nil || got != org {
+		t.Errorf("organisation %q %v", got, err)
+	}
+	if _, err := Organization(id, other); !errors.Is(err, ErrOrganizationMismatch) {
+		t.Errorf("another organisation's header: %v", err)
+	}
+
+	// A deployment that references nothing still carries refs, as an empty list.
+	empty, err := cfg.Identity(runPassport(func(m map[string]any) { m["refs"] = []any{} }))
+	if err != nil || empty.References == nil || len(empty.References) != 0 || empty.ReferencesResource("schema", "schema-1") {
+		t.Errorf("no references: %+v %v", empty, err)
+	}
+
+	// Only a run passport references anything.
+	if (Identity{Type: TypeJob, References: []Resource{{"schema", "schema-1"}}}).ReferencesResource("schema", "schema-1") {
+		t.Error("a job identity referenced a resource")
+	}
+}
+
+func TestRunPassportRefusals(t *testing.T) {
+	for name, edit := range map[string]func(map[string]any){
+		"no runner":            func(m map[string]any) { delete(m, "runner") },
+		"runner not a uuid":    func(m map[string]any) { m["runner"] = "r-1" },
+		"the nil runner":       func(m map[string]any) { m["runner"] = nilUUID },
+		"no deployment":        func(m map[string]any) { delete(m, "dep") },
+		"deployment not uuid":  func(m map[string]any) { m["dep"] = "d-1" },
+		"sub not the dep":      func(m map[string]any) { m["sub"] = runner },
+		"no refs":              func(m map[string]any) { delete(m, "refs") },
+		"refs not a list":      func(m map[string]any) { m["refs"] = "schema-1" },
+		"ref without an id":    func(m map[string]any) { m["refs"] = []any{map[string]any{"type": "schema"}} },
+		"ref not an object":    func(m map[string]any) { m["refs"] = []any{"schema-1"} },
+		"no org":               func(m map[string]any) { delete(m, "org") },
+		"org not a uuid":       func(m map[string]any) { m["org"] = "acme" },
+		"no svc":               func(m map[string]any) { delete(m, "svc") },
+		"names a person":       func(m map[string]any) { m["uid"] = oid },
+		"carries an actor":     func(m map[string]any) { m["actor"] = "person" },
+		"from another issuer":  func(m map[string]any) { m["iss"] = "https://elsewhere" },
+		"for another audience": func(m map[string]any) { m["aud"] = []any{"other"} },
+	} {
+		if id, err := cfg.Identity(runPassport(edit)); err == nil {
+			t.Errorf("%s: accepted %+v", name, id)
+		}
+	}
+	// Refused as malformed, never read as an Entra token.
+	if _, err := cfg.Identity(runPassport(func(m map[string]any) { delete(m, "refs") })); !errors.Is(err, ErrMalformed) {
+		t.Errorf("no refs: %v", err)
 	}
 }

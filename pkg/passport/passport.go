@@ -4,7 +4,7 @@
 //
 // A passport is a short-lived ES256 JWT that Cerberus issues and every sidecar verifies against
 // Cerberus's key set. It names the person (uid), the organisation (org) and what the call is for
-// (ptype: request, job or maintenance), so a service reads the organisation from the passport and
+// (ptype: request, job, maintenance or run), so a service reads the organisation from the passport and
 // not from a header the caller chose. The claim names are the contract in Olympus
 // docs/architecture/shared-contracts.md ("Passport").
 //
@@ -36,6 +36,10 @@ const (
 	TypeJob Type = "job"
 	// TypeMaintenance names a workload and a purpose; no person and no organisation.
 	TypeMaintenance Type = "maintenance"
+	// TypeRun names a customer runner, the deployment (a workflow published to that runner) it acts
+	// for, the deployment's organisation and the resources the deployment references; no person.
+	// Cerberus issues it at the internal gateway from the runner's certificate.
+	TypeRun Type = "run"
 )
 
 // Actor is a request passport's actor claim: who the passport's uid is.
@@ -49,7 +53,8 @@ const (
 	ActorServiceAccount Actor = "service_account"
 )
 
-// Resource is the resource a job passport's job acts on.
+// Resource is the resource a job passport's job acts on, or one a run passport's deployment
+// references.
 type Resource struct {
 	Type string
 	ID   string
@@ -69,14 +74,15 @@ type Identity struct {
 	// without the claim, issued before it existed, is a person's. Empty for other passport types and
 	// for an Entra token.
 	Actor Actor
-	// Organization is the organisation a request or job passport acts in. Always empty for an
+	// Organization is the organisation a request, job or run passport acts in. Always empty for an
 	// Entra token, whose organisation comes from the request (see Organization).
 	Organization string
 	// Name and Email are the person's display name and address, when the token carries them.
 	Name  string
 	Email string
 	// Service is the mesh principal a passport was issued to (svc): the entry point of a request
-	// passport, the executor of a job passport, the workload of a maintenance passport.
+	// passport, the executor of a job passport, the workload of a maintenance passport, the runner's
+	// SPIFFE id (runners.<env domain>/runner/<id>) of a run passport.
 	Service string
 	// Purpose is a maintenance passport's purpose.
 	Purpose string
@@ -84,6 +90,12 @@ type Identity struct {
 	Job      string
 	JobKind  string
 	Resource *Resource
+	// Runner and Deployment are a run passport's runner id and deployment id (lower-case UUIDs), and
+	// References the resources its deployment references: the only resources it may read. A run
+	// passport with no references has an empty, non-nil References.
+	Runner     string
+	Deployment string
+	References []Resource
 	// AppOnly is a caller that is an application, not a person: an Entra token issued to an
 	// application, or a request passport whose actor is a service account.
 	AppOnly bool
@@ -95,6 +107,20 @@ type Identity struct {
 // from a person.
 func (i Identity) NamesPerson() bool {
 	return uuidPattern.MatchString(i.UserID)
+}
+
+// ReferencesResource reports whether a run passport's deployment references the resource of type
+// resourceType (schema, connection, transformer) with id. Always false for any other identity.
+func (i Identity) ReferencesResource(resourceType, id string) bool {
+	if i.Type != TypeRun || resourceType == "" || id == "" {
+		return false
+	}
+	for _, r := range i.References {
+		if r.Type == resourceType && r.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // Config says which passports a service accepts.
@@ -144,7 +170,7 @@ func (c Config) Identity(claims map[string]any) (Identity, error) {
 	return fromPassport(claims, Type(ptype))
 }
 
-// Organization returns the organisation a request acts in. A request or job passport names it, and
+// Organization returns the organisation a request acts in. A request, job or run passport names it, and
 // header, the organisation the client sent (X-Client-Id), may only repeat it. A maintenance passport
 // and an Entra token name none, so it is header.
 func Organization(id Identity, header string) (string, error) {
@@ -175,6 +201,10 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 	if res, ok := claims["res"].(map[string]any); ok {
 		id.Resource = &Resource{Type: str(res, "type"), ID: str(res, "id")}
 	}
+	if t == TypeRun {
+		id.Runner = str(claims, "runner")
+		id.Deployment = str(claims, "dep")
+	}
 	var missing []string
 	need := func(ok bool, what string) {
 		if !ok {
@@ -199,6 +229,18 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 		need(id.Service != "", "svc")
 		need(id.Purpose != "", "purpose")
 		need(id.UserID == "" && id.Organization == "", "no uid or org")
+	case TypeRun:
+		// The shape Cerberus issues (cerberus/internal/domain/passport.go): sub and dep the
+		// deployment, svc the runner's SPIFFE id, runner, org, and refs, always present.
+		need(id.Service != "", "svc")
+		need(uuidPattern.MatchString(id.Organization), "org")
+		need(uuidPattern.MatchString(id.Runner) && id.Runner != nilUUID, "runner")
+		need(uuidPattern.MatchString(id.Deployment), "dep")
+		need(str(claims, "sub") == id.Deployment, "sub equal to dep")
+		need(id.UserID == "", "no uid")
+		refs, ok := references(claims["refs"])
+		need(ok, "refs")
+		id.References = refs
 	default:
 		return Identity{}, fmt.Errorf("%w: unknown ptype %q", ErrMalformed, t)
 	}
@@ -209,6 +251,30 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 		return Identity{}, fmt.Errorf("%w: %s passport needs %s", ErrMalformed, t, strings.Join(missing, ", "))
 	}
 	return id, nil
+}
+
+const nilUUID = "00000000-0000-0000-0000-000000000000"
+
+// references reads a run passport's refs: a list, possibly empty, of {type, id} objects with both
+// set. Anything else, the claim missing included, is not ok.
+func references(v any) ([]Resource, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]Resource, 0, len(list))
+	for _, e := range list {
+		m, ok := e.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		r := Resource{Type: str(m, "type"), ID: str(m, "id")}
+		if r.Type == "" || r.ID == "" {
+			return nil, false
+		}
+		out = append(out, r)
+	}
+	return out, true
 }
 
 func entra(claims map[string]any) Identity {

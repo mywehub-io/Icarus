@@ -51,6 +51,14 @@ extra data from every event. See [pkg/sentryscrub/README.md](pkg/sentryscrub/REA
 Entra access token. It returns one `Identity` (person, organisation, passport type) and refuses a
 passport from an issuer the service doesn't trust. See [pkg/passport/README.md](pkg/passport/README.md).
 
+## Runner certificates
+
+`pkg/svid` gives a Runner component the client certificate it presents at WeHub's internal
+gateway. It reads the certificate Proxenos keeps in the Runner's vault (or a file), checks it,
+reads it again as Epistates renews it, and returns a `*tls.Config` for gRPC, HTTP and NATS over
+WebSocket. Behind a switch that is off by default; when on, it fails closed. See
+[pkg/svid/README.md](pkg/svid/README.md).
+
 ## Quick Start
 
 ### 1. Connect to NATS
