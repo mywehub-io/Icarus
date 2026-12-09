@@ -1,0 +1,50 @@
+// cerberuswire.proto: the Cerberus messages the platform passports client sends and receives.
+//
+// Copied from the protos repo (services/cerberus/cerberus.proto, PassportService), which is the
+// source of truth. Field names, numbers and types are identical to the originals, so the binary
+// encoding of every message here matches Cerberus's own. Only the proto package differs: a
+// separate package means this file can never collide in protoregistry with a service's own
+// generated cerberus package, which protobuf-go would refuse at start by default.
+//
+// Messages only: no services and no HTTP options. The client calls the Cerberus RPCs by full
+// method name (see platform/passports). A test in platform/passports checks every field here
+// against a table copied from the Cerberus protos, so drift fails the build.
+
+syntax = "proto3";
+
+package wehub.platform.cerberuswire.v1;
+
+option go_package = "github.com/wehubfusion/Icarus/platform/passports/cerberuswire;cerberuswire";
+
+import "google/protobuf/timestamp.proto";
+
+message IssueMaintenancePassportRequest {
+  string purpose = 1;
+}
+
+message IssueMaintenancePassportResponse {
+  Passport passport = 1;
+}
+
+message IssueJobPassportRequest {
+  string job_id = 1;
+}
+
+message IssueJobPassportResponse {
+  Passport passport = 1;
+}
+
+enum PassportType {
+  PASSPORT_TYPE_UNSPECIFIED = 0;
+  PASSPORT_TYPE_MAINTENANCE = 1;
+  PASSPORT_TYPE_REQUEST = 2;
+  PASSPORT_TYPE_JOB = 3;
+  PASSPORT_TYPE_RUN = 4;
+}
+
+message Passport {
+  string token = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  string id = 3;
+  PassportType type = 4;
+}

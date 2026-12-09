@@ -42,6 +42,7 @@ type fakeIris struct {
 	creates   []*iriswire.CreateJobWithLeaseRequest
 	createMD  []metadata.MD
 	renews    []*iriswire.RenewResourceLockRequest
+	renewMD   []metadata.MD
 	onCreate  func(n int, req *iriswire.CreateJobWithLeaseRequest) (*iriswire.CreateJobWithLeaseResponse, error)
 	onRenew   func(req *iriswire.RenewResourceLockRequest) (*iriswire.RenewResourceLockResponse, error)
 	renewSeen chan struct{}
@@ -60,9 +61,11 @@ func (f *fakeIris) create(ctx context.Context, req *iriswire.CreateJobWithLeaseR
 	return f.onCreate(n, req)
 }
 
-func (f *fakeIris) renew(_ context.Context, req *iriswire.RenewResourceLockRequest) (*iriswire.RenewResourceLockResponse, error) {
+func (f *fakeIris) renew(ctx context.Context, req *iriswire.RenewResourceLockRequest) (*iriswire.RenewResourceLockResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
 	f.mu.Lock()
 	f.renews = append(f.renews, req)
+	f.renewMD = append(f.renewMD, md)
 	f.mu.Unlock()
 	if f.renewSeen != nil {
 		select {
