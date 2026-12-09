@@ -6,6 +6,12 @@
 // be reached the work goes ahead without a job, unless the caller asks to fail closed. The
 // library never creates or updates the JOBS stream; Iris owns it.
 //
+// With Options.Passports set and enabled, the coordinator runs jobs under passports: Begin sends
+// Iris the person's request passport, Renew sends the job's passport, and JobPassport and
+// OutgoingContext give the job's work its passport. Every job then fails closed, because with no
+// job there is no job passport to do the work with. Without it every Iris call carries the
+// service's own token, as before.
+//
 // The Iris wire messages live in package iriswire, a copy of the Iris messages under a separate
 // proto package, so a service can use this package beside its own generated Iris code.
 package jobs

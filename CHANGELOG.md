@@ -13,6 +13,37 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: passports client
+
+- `public:` A new package, `platform/passports`. `Client.Job(ctx, jobID)` asks Cerberus for a job
+  passport (`cerberus.PassportService/IssueJobPassport`) while the service executes an Iris job;
+  `Client.Maintenance(ctx, purpose)` asks for a maintenance passport. The call carries no token and
+  no X-Client-Id, because Cerberus names the caller by its mesh identity. A passport is reused
+  until half its lifetime has passed, concurrent callers share one call, and expired passports are
+  dropped. When Cerberus cannot be reached (`Unavailable`, `DeadlineExceeded`) the passport issued
+  earlier is sent while it has at least two minutes left; a refusal, such as a finished job, never
+  falls back. `NewClient(nil, ...)` returns `ErrDisabled` from every call, so a service can wire
+  it before Cerberus is configured.
+- `internal:` `platform/passports/cerberuswire`: the Cerberus passport messages under package
+  `wehub.platform.cerberuswire.v1`, called by full method name, with a test that fails on drift
+  from the Cerberus protos.
+
+### Added: jobs run under passports
+
+- `public:` `platform/jobs` can run jobs under passports. Set `Options.Passports` (a
+  `*passports.Client`, or anything with `Enabled` and `Job`) and `Options.RequestPassport` (the
+  bearer of the request `Begin` serves). `Begin` then sends Iris the person's request passport, with
+  no service token and no X-Client-Id, and refuses with `ErrNoPassport` without calling Iris when
+  the bearer is not a request passport. It fails closed whatever `Spec.FailClosed` says, because
+  work with no job has no job passport. `Renew` sends the job's passport. The new
+  `Coordinator.JobPassport(ctx, ref)` and `Coordinator.OutgoingContext(ctx, ref)` give the job's
+  work its passport, in place of the person's token or the service's own; with none to be had they
+  return `ErrNoPassport`, keeping Cerberus's gRPC status, and the work must not go ahead.
+  `PassportsEnabled` reports which mode the coordinator is in.
+- `public:` With `Options.Passports` nil, or a passports client made with no Cerberus connection,
+  nothing changes: every Iris call carries the service token and X-Client-Id as before,
+  `JobPassport` returns `ErrPassportsOff`, and `OutgoingContext` returns the context unchanged.
+
 ### Fixed: HTTP Client refuses IPv6 addresses that carry an IPv4 one
 
 - `public:` The HTTP Client egress policy (`pkg/embedded/processors/httpclient/egress.go`) judges a
