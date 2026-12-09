@@ -13,6 +13,26 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: runner certificates
+
+- `public:` A new package, `pkg/svid`. `FromEnv(ctx, prefix, opts)` reads a switch
+  (`<prefix>ENABLED`) and, when it is on, loads the Runner's SPIFFE client certificate from Key
+  Vault (secret `svid--pem`, in the NATS credentials vault by default) or from a file. `Parse`
+  refuses a PEM that is not the certificate, the runner CA and a matching PKCS #8 key, or whose
+  certificate does not carry one `spiffe://<trust domain>/runner/<id>` URI, allow client
+  authentication, or verify against the CA beside it. `Source.Run` reads it again every 5 minutes
+  and keeps the last good certificate while a read fails. `Source.TLSConfig()` presents the current
+  certificate on every handshake through `GetClientCertificate`, and fails the handshake once the
+  certificate held has expired. With the switch off `FromEnv` returns nil and nothing changes.
+- `public:` `pkg/svid` also has `DeploymentHeader` (`x-wehub-deployment-id`), `WithDeployment`, gRPC
+  client interceptors and an HTTP round tripper that send it on calls whose context carries a
+  deployment id.
+- `public:` `pkg/passport` reads run passports (`TypeRun`, `ptype` `run`), which Cerberus issues a
+  Runner at the internal gateway: `runner`, `dep` and `refs` are required, `org` must be a UUID,
+  `sub` must equal `dep`, and `uid` and `actor` are refused. `Identity` gains `Runner`, `Deployment`
+  and `References`, and `Identity.ReferencesResource(type, id)`. Before this a service refused a run
+  passport as malformed.
+
 ### Added: passports client
 
 - `public:` A new package, `platform/passports`. `Client.Job(ctx, jobID)` asks Cerberus for a job
