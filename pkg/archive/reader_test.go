@@ -38,7 +38,7 @@ func TestFlatReadsNumbersExactly(t *testing.T) {
 	}
 	doc.WriteByte('}')
 
-	raw, _, err := Build(doc.Bytes())
+	raw, _, err := BuildFlat(doc.Bytes())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestFlatReadsNumbersExactly(t *testing.T) {
 }
 
 func TestFlatRefusesAnEntryOutOfFloatRange(t *testing.T) {
-	raw, _, err := Build([]byte(`{"n-/huge":1e400}`))
+	raw, _, err := BuildFlat([]byte(`{"n-/huge":1e400}`))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

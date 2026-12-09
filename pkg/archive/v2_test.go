@@ -66,40 +66,6 @@ func openV(t *testing.T, data []byte) *Reader {
 	return r
 }
 
-// A v1 archive still reads byte for byte after the reader learnt v2.
-func TestV1StillReadsByteForByte(t *testing.T) {
-	doc := []byte(`{"n-/a":1,"n-/b":[1,2],"n-/c":{"d":7.50}}`)
-	data, _, err := Build(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := openV(t, data)
-	if r.Version() != FormatVersion {
-		t.Fatalf("version %d", r.Version())
-	}
-	got, err := r.Document()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want, have map[string]json.RawMessage
-	_ = json.Unmarshal(doc, &want)
-	_ = json.Unmarshal(got, &have)
-	for k, v := range want {
-		if string(have[k]) != string(v) {
-			t.Fatalf("%s: %s, want %s", k, have[k], v)
-		}
-	}
-	if len(have) != len(want) {
-		t.Fatalf("keys %d, want %d", len(have), len(want))
-	}
-	if _, ok := r.ManifestV2(); ok {
-		t.Fatal("a v1 archive reported a v2 manifest")
-	}
-	if _, err := r.Port("n", paths.Fields("a")); err == nil {
-		t.Fatal("Port on a v1 archive did not fail")
-	}
-}
-
 func TestV2PortsVerbatimAndSorted(t *testing.T) {
 	data := buildV2(t, []portIn{
 		{"A", "", KindValue, `{"x":1}`},
@@ -108,11 +74,8 @@ func TestV2PortsVerbatimAndSorted(t *testing.T) {
 		{"B", "file", KindFile, `{"path":"results/wf1/run1/f.csv","size":3}`},
 	})
 	r := openV(t, data)
-	if r.Version() != FormatVersionPorts {
-		t.Fatalf("version %d", r.Version())
-	}
-	m, ok := r.ManifestV2()
-	if !ok || m.SegmentID != "seg" || m.PlanHash != "ph" || len(m.Entries) != 4 {
+	m := r.ManifestV2()
+	if m.Version != FormatVersionPorts || m.SegmentID != "seg" || m.PlanHash != "ph" || len(m.Entries) != 4 {
 		t.Fatalf("manifest %+v", m)
 	}
 	wantNames := []string{"p/A/_", "p/A/items", "p/A/total", "p/B/file"}
@@ -167,9 +130,6 @@ func TestV2FlatKeepsNumbers(t *testing.T) {
 			t.Fatalf("%s: %s %v, want %s", k, b, err, want)
 		}
 	}
-	if r.IsArray("N-/big") {
-		t.Fatal("v2 IsArray must be conservative")
-	}
 	if sz, ok := r.Size("N-/price"); !ok || sz != 4 {
 		t.Fatalf("size %d %v", sz, ok)
 	}
@@ -221,5 +181,47 @@ func TestPortEntryName(t *testing.T) {
 		if c.bad != (err != nil) || got != c.want {
 			t.Fatalf("%s %v: %q %v", c.node, c.port, got, err)
 		}
+	}
+}
+
+// A key entry written through the stream writer reads back under its flat key, verbatim, beside the
+// ports, and AddKey refuses a key that is not the node's.
+func TestStreamWriterKeyEntries(t *testing.T) {
+	b := memfs.New()
+	store, err := filestore.New(b, testWF, testRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fileref.RunPrefix(testWF, testRun) + "seg.zip"
+	w, err := NewStreamWriter(context.Background(), store, path, ManifestV2{SegmentID: "seg", PlanHash: "ph"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddKey("A", "B-/x", KindValue, strings.NewReader("1")); err == nil {
+		t.Fatal("a key of another node was accepted")
+	}
+	list, err := FlatEntries(map[string]json.RawMessage{
+		"A-/rows[1]/v": json.RawMessage(`7.50`), "A-/": json.RawMessage(`"whole"`), "A-/total": json.RawMessage(`3`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range list {
+		if err := w.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := openV(t, b.Blobs[path])
+	for key, want := range map[string]string{"A-/rows[1]/v": "7.50", "A-/": `"whole"`, "A-/total": "3"} {
+		got, err := r.Get(key)
+		if err != nil || string(got) != want {
+			t.Fatalf("%s: %s %v, want %s", key, got, err, want)
+		}
+	}
+	if got, err := r.Port("A", paths.Fields("total")); err != nil || string(got) != "3" {
+		t.Fatalf("port total: %s %v", got, err)
 	}
 }

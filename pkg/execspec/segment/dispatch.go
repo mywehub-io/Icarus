@@ -37,7 +37,7 @@ type Dispatch struct {
 	SegmentID      string `json:"segmentId"`
 	Class          string `json:"class"`         // "sync" | "async" | "heavy"
 	BudgetMs       int64  `json:"budgetMs"`      // the engine uses min(this, hard cap)
-	ArchiveFormat  int    `json:"archiveFormat"` // 1 until phase 7, then 2
+	ArchiveFormat  int    `json:"archiveFormat"` // 2, the only result archive format
 	Checkpoints    bool   `json:"checkpoints"`   // false until phase 7
 	// Engine is EngineNative when the native segment engine runs the segment; empty means stage 1
 	// (phase 7b, decision 47; empty is refused once phase 7c step 9 removes stage 1).

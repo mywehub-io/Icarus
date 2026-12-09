@@ -538,7 +538,7 @@ type ResultMessage struct {
 	// Plan v3 (workplans/segments-and-arrays contract §3.2). A v2 segment's result sets none of these.
 	SegmentID       string                  `json:"segment_id,omitempty"`        // the segment id (also NodeID)
 	PlanHash        string                  `json:"plan_hash,omitempty"`         // the plan the segment ran from
-	ArchiveFormat   int                     `json:"archive_format,omitempty"`    // 1 or 2
+	ArchiveFormat   int                     `json:"archive_format,omitempty"`    // 2
 	Nodes           []segment.NodeStatusRow `json:"nodes,omitempty"`             // one row per node, Dispatch.Nodes order
 	ResumedFromSeq  int64                   `json:"resumed_from_seq,omitempty"`  // checkpoint seq used, 0 = none (phase 7)
 	EntryInputBytes int64                   `json:"entry_input_bytes,omitempty"` // bytes read across the boundary

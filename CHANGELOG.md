@@ -13,6 +13,18 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Removed: archive v1; archive v2 holds every flat key
+
+- `public:` `archive`: archive v1 is no longer written or read. `Build`, `WriteDocument`, `Manifest`,
+  `FormatVersion`, `Reference`, `MaxReferenceHops`, `ReservedPrefix`, `Reader.IsArray` and
+  `Reader.Version` are removed; `Reader.ManifestV2` returns the manifest alone. `NewReader` refuses an
+  archive v1 (a version 1 manifest, or none) with `ErrV1`.
+- `public:` `archive`: a v2 key entry, `k/<nodeId>/<hash>`, holds a flat key no port path names (a value
+  written per iteration, a node's whole value as one key, a field name the path text cannot write back),
+  the key verbatim in its manifest entry (`PortEntry.Key`). The reader serves it under its key.
+  `KeyEntryName`, `FlatKeyPort`, `KindOf`, `FlatEntries`, `StreamWriter.AddKey` and `StreamWriter.Add`
+  are new; `BuildFlat` writes a whole flat document as archive v2 in memory.
+
 ### Fixed: a taken condition branch fires whatever it carries
 
 - `public:` `flatoutput.EventFired`: a condition branch port (`/true`, `/false`) fires when the branch
