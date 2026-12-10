@@ -44,24 +44,20 @@ func TestCapability(t *testing.T) {
 	}
 }
 
-// Phase 9 step 2: an entry from an older image (no inlineMemberTypes) runs only the legacy types
-// inline, even when inlinePluginTypes lists more (its entry types since phase 7c step 9).
+// An entry runs exactly its inlineMemberTypes inline; an entry without the list runs nothing inline,
+// even when inlinePluginTypes lists the type (it also lists every entry type).
 func TestCapabilityRunsInline(t *testing.T) {
-	legacy := func(t string) bool { return t == "plugin-js" }
 	old := Capability{InlinePluginTypes: []string{"plugin-js", "plugin-transform"}}
-	if !old.RunsInline("plugin-js", legacy) || old.RunsInline("plugin-transform", legacy) {
-		t.Fatal("an older entry runs only the legacy types inline")
-	}
-	if old.RunsInline("plugin-js", nil) {
-		t.Fatal("no legacy set: nothing inline on an older entry")
+	if old.RunsInline("plugin-js") || old.RunsInline("plugin-transform") {
+		t.Fatal("an entry without inlineMemberTypes runs nothing inline")
 	}
 	cur := Capability{InlinePluginTypes: []string{"plugin-js", "plugin-transform", "plugin-hl7-operations"},
 		InlineMemberTypes: []string{"plugin-js", "plugin-transform"}}
-	if !cur.RunsInline("plugin-transform", legacy) || cur.RunsInline("plugin-hl7-operations", legacy) {
+	if !cur.RunsInline("plugin-transform") || cur.RunsInline("plugin-hl7-operations") {
 		t.Fatal("a current entry runs exactly its inlineMemberTypes inline")
 	}
 	gap := Capability{InlinePluginTypes: []string{"plugin-js"}, InlineMemberTypes: []string{"plugin-js", "plugin-redis"}}
-	if gap.RunsInline("plugin-redis", legacy) {
+	if gap.RunsInline("plugin-redis") {
 		t.Fatal("a type missing from inlinePluginTypes is not inline")
 	}
 	b, err := json.Marshal(Capability{})

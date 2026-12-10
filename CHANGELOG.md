@@ -11,7 +11,14 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 - `` `internal:` `` — infrastructure or implementation detail: dependency bumps,
   internal telemetry, private type additions. Omit from external release notes.
 
-## [Unreleased]
+## [0.46.0] — 2026-12-10
+
+### Removed: the flat-output event reader
+
+- `public:` **Breaking.** `flatoutput.EventFired`, `flatoutput.EventValue` and `flatoutput.IsBranchPort`
+  are removed. No dispatcher reads an event port from a flat output any more: a segment's status rows
+  carry its typed event values (`segment.NodeStatusRow.Events`). `flatoutput.ExtractNodeData` and
+  `PriorOutputsFromFlat` stay.
 
 ### Removed: archive v1; archive v2 holds every flat key
 

@@ -1,7 +1,5 @@
-// Package plan is plan v3, the segment plan (workplans/segments-and-arrays contract §2). Zeus builds
-// it at publish beside the v2 execution plan, from the same graph and the rules file in force; Zeus
-// imports this package as segplan, since its own executionplan.Segment (a subflow segment) keeps its
-// name until phase 6.
+// Package plan is the segment plan. Zeus builds it at publish from the graph and the rules file in
+// force, and imports this package as segplan.
 package plan
 
 import (
@@ -132,10 +130,8 @@ type Mapping struct {
 	Dest         []paths.Path `json:"dest"`
 	DataType     string       `json:"dataType"`
 	ValueType    string       `json:"valueType,omitempty"` // "", "BYTE", "RECORDS"
-	// Section is the source port's section as plan v2 carries it (FieldMapping.SourceSectionID:
-	// "default", "pluginError", "head_<slug>"), which today's input and skip rules read. Set from
-	// phase 7b so the native engine applies them unchanged; a plan built before has none, and Zeus
-	// sends its segments to stage 1 (agent decision, unattended run 03/12/2026, for review).
+	// Section is the source port's section ("default", "pluginError", "head_<slug>"), which the
+	// input and skip rules read.
 	Section string `json:"section,omitempty"`
 }
 
