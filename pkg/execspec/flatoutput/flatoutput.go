@@ -28,6 +28,9 @@ func PriorOutputsFromFlat(flat map[string]interface{}) map[string]map[string]int
 	return out
 }
 
+// FiredKey is the output key under which Elysium records the ports a node fired (D39).
+const FiredKey = "@fired"
+
 // ExtractNodeData extracts and restructures data from flat output format.
 // Converts flattened keys like "nodeId-/path" or "nodeId-/path[0]" to nested structure.
 // When the only key for the node is "nodeId-/" (root key, path ""), returns that value as the node data
@@ -38,6 +41,10 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 
 	// Root key "nodeId-/" (path "") holds the whole payload for single-output nodes (e.g. stage object).
 	var rootValue interface{}
+	// The node's fired set ("nodeId-/@fired", Elysium's D39) sits beside the root key without making
+	// it one of many: it is the engine's record of the ports the node fired, not a field.
+	var firedSet interface{}
+	hasFired := false
 
 	// First pass: collect all keys and determine array sizes to pre-allocate
 	arraySizes := make(map[string]int)
@@ -54,6 +61,10 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 		pathWithIndex := key[len(prefix):]
 		if pathWithIndex == "" {
 			rootValue = value
+			continue
+		}
+		if pathWithIndex == FiredKey {
+			firedSet, hasFired = value, true
 			continue
 		}
 
@@ -99,10 +110,22 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 
 	// Only root key "nodeId-/": return payload as node data (map as-is, or under "" for array/scalar).
 	if rootValue != nil && len(keysToProcess) == 0 {
+		out := map[string]interface{}{"": rootValue}
 		if m, ok := rootValue.(map[string]interface{}); ok {
-			return m
+			out = m
 		}
-		return map[string]interface{}{"": rootValue}
+		if hasFired {
+			cp := make(map[string]interface{}, len(out)+1)
+			for k, v := range out {
+				cp[k] = v
+			}
+			cp[FiredKey] = firedSet
+			out = cp
+		}
+		return out
+	}
+	if hasFired {
+		result[FiredKey] = firedSet
 	}
 
 	// Pre-allocate arrays to avoid O(n²) resizing
