@@ -147,6 +147,15 @@ hidden behind ANY, which Olympus stops offering (Olympus `docs/operations/any-ty
   host counts them through `runtime.SetAmbiguousOutputKeyHook`; `runtime.ReportAmbiguousOutputKeys`
   does the same for output a host flattens itself. Outputs and results are unchanged.
 
+### Added: staff passports
+
+- `public:` `pkg/passport` reads staff passports (`TypeStaff`, `ptype` `staff`), which Cerberus
+  issues at the admin gateway to a person who holds a staff role at the cluster scope: `uid` must
+  be a UUID, `svc` is required, `actor` must be `person`, and `org` is refused. `AppOnly` is false.
+  `Organization` returns the header for a staff passport, as for a maintenance passport, and
+  Cerberus counts only the person's cluster-scope roles in that organisation. Before this a service
+  refused a staff passport as malformed.
+
 ### Added: runner certificates
 
 - `public:` A new package, `pkg/svid`. `FromEnv(ctx, prefix, opts)` reads a switch
