@@ -35,7 +35,7 @@ type SegmentPlan struct {
 	RuleSetHash    string          `json:"ruleSetHash"`     // "sha256:" + hex of the canonical rules file
 	Schedule       string          `json:"schedule"`        // planner.schedule at publish: "levels" | "ready"
 	PlanHash       string          `json:"planHash"`        // "sha256:" + hex of this plan's canonical JSON with PlanHash ""
-	Nodes          map[string]Node `json:"nodes"`           // every node of the graph exactly once, keyed by node id
+	Nodes          map[string]Node `json:"nodes"`           // every node a seed reaches, once, keyed by node id
 	Segments       []Segment       `json:"segments"`        // topological order of the segment graph
 	Loops          []Loop          `json:"loops,omitempty"` // For each loops
 	// TimeoutRetries is rules limits.timeoutRetries at publish: how many time budget overruns of one

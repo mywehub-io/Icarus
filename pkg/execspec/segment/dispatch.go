@@ -52,11 +52,11 @@ type Dispatch struct {
 	ParallelItems          int  `json:"parallelItems,omitempty"`
 	ChunkItems             int  `json:"chunkItems,omitempty"`
 	ErrorHandlerDownstream bool `json:"errorHandlerDownstream,omitempty"`
-	// StepErrorReadOutside are the connector step end nodes of this segment whose SYSTEM error port a
-	// node of another segment reads. Such an end node, run inline, records its step's
-	// error event as its output and the segment carries on, as an end node on its own segment does
-	// with errorHandlerDownstream. Computed by Zeus per dispatch; absent from older plans' dispatches,
-	// which hold no inline end node.
+	// StepErrorReadOutside are the nodes of this segment whose error section a node of another
+	// segment reads: a connector step end node run inline, or any other node of the segment. Such a
+	// node that fails records its error as its output, fires its error port and the segment carries
+	// on, as an entry node does with errorHandlerDownstream, so the reader's segment runs. Computed by
+	// Zeus per dispatch; it may name the segment's entry.
 	StepErrorReadOutside []string `json:"stepErrorReadOutside,omitempty"`
 	// TimeoutRetries is SegmentPlan.TimeoutRetries; absent means plan.DefaultTimeoutRetries, so a
 	// default plan keeps its hash.
