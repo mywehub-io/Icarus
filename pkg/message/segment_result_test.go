@@ -19,7 +19,7 @@ func TestWithSegmentCopiesIdentityAndRows(t *testing.T) {
 	}
 }
 
-// Phase 7b step 6: a failed segment's rows reach its error result through WithSegmentRows.
+// A failed segment's rows reach its error result through WithSegmentRows.
 func TestWithSegmentRowsOption(t *testing.T) {
 	var o reportErrorOptions
 	WithSegmentRows(nil, []segment.NodeStatusRow{{NodeID: "a"}})(&o)
@@ -36,7 +36,7 @@ func TestWithSegmentRowsOption(t *testing.T) {
 	}
 }
 
-// Phase 7c step 4: the seq a native segment resumed from reaches the result.
+// The seq a native segment resumed from reaches the result.
 func TestWithSegmentCopiesResumedFromSeq(t *testing.T) {
 	r := &ResultMessage{}
 	withSegment(r, &Message{Segment: &segment.Dispatch{SegmentID: "s1"}, SegmentResumedFromSeq: 4})

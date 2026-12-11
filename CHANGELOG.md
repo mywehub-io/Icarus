@@ -11,6 +11,22 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 - `` `internal:` `` — infrastructure or implementation detail: dependency bumps,
   internal telemetry, private type additions. Omit from external release notes.
 
+## [0.47.0] — 2026-12-11
+
+### Changed: messages say "inline node"
+
+- `public:` `Message.ValidateEmbeddedNodes` words its errors "inline node ..." (for example
+  `inline node <id> missing PluginType`), the platform's one term for a node that runs in its segment's
+  process. The type `EmbeddedNode`, the field `Message.EmbeddedNodes`, its JSON name `embeddedNodes` and
+  the helper methods keep their names: runners on older images read them.
+
+### Fixed: a flat key's array index is bounded
+
+- `public:` `flatoutput.ExtractNodeData`: an array index above `MaxArrayIndex` (ten million), or with
+  more digits than an int holds, is skipped like any other malformed index. Before, the reader
+  allocated an array up to the index, and a 20-digit index panicked (`makeslice: len out of range`).
+  The node's other keys are read as before.
+
 ## [0.46.0] — 2026-12-10
 
 ### Removed: the flat-output event reader
@@ -51,11 +67,11 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 mapping delivers for several files (Olympus `elysium/internal/plugins/shared/files.go`, `TrustedFiles`);
 its length is the files' total size. Before, only a single file reference passed, so a schema with a BYTE
 field fed by an SFTP or Blob download of several files refused the run with TYPE_MISMATCH. It had stayed
-hidden behind ANY, which Olympus stops offering (segments-and-arrays phase 10, Q18).
+hidden behind ANY, which Olympus stops offering (Olympus `docs/operations/any-type-migration.md`).
 
 ### Added: the plan v3 contract packages and message fields
 
-- `public:` New packages under `pkg/execspec` (workplans/segments-and-arrays contract §2 to §5, §8), the
+- `public:` New packages under `pkg/execspec` (Olympus `docs/architecture/shared-contracts.md`, "Plan v3 contract"), the
   shapes Zeus and Elysium share for plan v3:
   - `plan`: `SegmentPlan`, `Segment`, `BoundaryRead`, `BoundaryOutput`, `Node`, `Mapping`, `ConnectionRef`,
     `ConnectorStepInfo`, `Loop`, `FormatSegments = 3`; `Canonical` and `Hash` (`"sha256:"` + hex of the
@@ -85,7 +101,7 @@ hidden behind ANY, which Olympus stops offering (segments-and-arrays phase 10, Q
   `pkg/runner/argus`), `pkg/client`, `pkg/resolver` and `pkg/records`, with `internal/nats`,
   `internal/tracing`, `examples/runner` and `examples/runner-with-tracing`, are removed. They live in Olympus
   under `elysium/internal/{engine,nodes/embedded,transport,resolve/resolver,records}`, unchanged apart from
-  import paths. **v0.40.0 is the last tag that has them**; a module pinned to it keeps building.
+  import paths. **Every tag cut before this release has them** (v0.40.0 to v0.45.0 among them); a module pinned to one keeps building.
 - `public:` Zeus reads a unit's flat output through `pkg/execspec/flatoutput` (below), not the resolver.
 - `internal:` goja, Argus and the OTLP trace exporter are no longer requirements of the module. The
   conformance tests of the moved packages (`tests/{client,error,integration,message_service,message,runner,

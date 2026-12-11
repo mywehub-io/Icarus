@@ -1,5 +1,5 @@
 // Package traits gives a node's traits from its plugin type, action and settings, and the rules
-// file (workplans/segments-and-arrays contract §2.4). Zeus resolves them once at publish and writes
+// file (Olympus/docs/architecture/shared-contracts.md). Zeus resolves them once at publish and writes
 // them on plan.Node.Traits; Elysium reads them from the dispatch and never recomputes them.
 package traits
 
@@ -21,7 +21,7 @@ type Traits struct {
 //   - Heavy comes only from the rules file's heavy list.
 //   - Inline, with planner.inline "embeddable", is membership of the embeddable list (today's
 //     embeddableTypes); with "traits", any node that is neither heavy nor ownSegment.
-//   - SideEffect is the table below; it feeds the in-doubt count only, and moves no boundary (Q19).
+//   - SideEffect is the table below; it feeds the in-doubt count only, and moves no boundary.
 func For(pluginType, action string, settings map[string]any, r rules.RuleSet) Traits {
 	t := Traits{
 		Heavy:      r.IsHeavy(pluginType, action),

@@ -1,5 +1,5 @@
-// Package rules is the schema of the segment rules file (workplans/segments-and-arrays contract
-// §4): the boundaries Zeus's plan v3 planner applies at publish. Zeus owns the file and loads it;
+// Package rules is the schema of the segment rules file (see Olympus/docs/services/zeus/
+// configuration.md): the boundaries Zeus's plan v3 planner applies at publish. Zeus owns the file and loads it;
 // the planner, its tests and the differential harness parse it through this one package.
 package rules
 
@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Values of the planner keys (contract §4.2).
+// Values of the planner keys.
 const (
 	InlineEmbeddable = "embeddable"
 	InlineTraits     = "traits"
@@ -33,7 +33,7 @@ const (
 	ScheduleReady  = "ready"
 )
 
-// CodeInvalid is the error code a rules file that fails Validate is refused with (contract §11.4).
+// CodeInvalid is the error code a rules file that fails Validate is refused with.
 const CodeInvalid = "SEGMENT_RULES_INVALID"
 
 // RuleSet is one rules file.
@@ -89,7 +89,7 @@ type Limits struct {
 	TimeoutRetries     int                 `yaml:"timeoutRetries" json:"timeoutRetries"`
 }
 
-// Loops are the loop settings (used from phase 11).
+// Loops are the For each loop settings.
 type Loops struct {
 	ParallelItems int `yaml:"parallelItems" json:"parallelItems"`
 	ChunkItems    int `yaml:"chunkItems" json:"chunkItems"`

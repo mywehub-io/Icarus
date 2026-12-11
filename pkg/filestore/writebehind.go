@@ -53,7 +53,7 @@ const (
 
 // WriteBehind is a Store whose Create returns at Close without waiting for storage: the file is
 // kept in memory, served to readers from there, and uploaded on a bounded pool in the background
-// (workplans/segments-and-arrays D9). Drain waits for every upload; a segment acks only after it.
+// while the segment carries on. Drain waits for every upload; a segment acks only after it.
 // Files past the size bounds stream through the wrapped store as before.
 type WriteBehind struct {
 	inner Store

@@ -11,7 +11,7 @@ func each() Step           { return Step{Each: true} }
 func f(name string) Step   { return Step{Field: name} }
 func p(steps ...Step) Path { return Path{Steps: append([]Step{}, steps...)} }
 
-// Contract §8.2: how today's text compiles.
+// How today's text compiles (Olympus/docs/architecture/shared-contracts.md "Compiled paths").
 func TestParseContractRows(t *testing.T) {
 	cases := []struct {
 		in   string

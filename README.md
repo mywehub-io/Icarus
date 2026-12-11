@@ -6,27 +6,27 @@ error types, and the platform library for audit events and jobs. It holds no exe
 
 ## Execution lives in Elysium
 
-The embedded runtime and its processors (`pkg/embedded`), the runner (`pkg/runner`, `pkg/runner/argus`),
+The inline runtime and its processors (`pkg/embedded`), the runner (`pkg/runner`, `pkg/runner/argus`),
 the client (`pkg/client`), the resolver (`pkg/resolver`), the records reader (`pkg/records`) and their
-internal NATS and tracing helpers moved into Elysium after v0.40.0, unchanged apart from import paths:
+internal NATS and tracing helpers moved into Elysium, unchanged apart from import paths:
 
 | Was | Now (Olympus) |
 | --- | --- |
-| `pkg/embedded`, `pkg/embedded/runtime` | `elysium/internal/engine/embedded`, `elysium/internal/engine/runtime` |
-| `pkg/embedded/processors/...` | `elysium/internal/nodes/embedded/...` |
+| `pkg/embedded`, `pkg/embedded/runtime` | `elysium/internal/engine/runtime` |
+| `pkg/embedded/processors/...` | `elysium/internal/plugins/...` |
 | `pkg/runner`, `pkg/runner/argus`, `pkg/client` | `elysium/internal/transport/runner`, `.../runner/argus`, `.../client` |
 | `pkg/resolver` | `elysium/internal/resolve/resolver` |
 | `pkg/records` | `elysium/internal/records` |
 
-v0.40.0 is the last tag that has them; older tags never change, so a module pinned to one keeps
-building. The reader of the flat unit output that both Zeus and Elysium use stays here, as
-`pkg/execspec/flatoutput`.
+Every tag cut before they moved has them (v0.40.0 to v0.45.0 among them); tags never change, so a
+module pinned to one keeps building. The reader of the flat unit output that both Zeus and Elysium
+use stays here, as `pkg/execspec/flatoutput`.
 
 ## Packages
 
 | Package | What it holds |
 | --- | --- |
-| `pkg/message` | The workflow message, embedded node and result types, and the JetStream message service |
+| `pkg/message` | The workflow message, inline node (`EmbeddedNode`) and result types, and the JetStream message service |
 | `pkg/execspec/flatoutput` | The reader of the flat unit output (`nodeId-/path[i]` keys), shared by Zeus and Elysium |
 | `pkg/archive` | The result archive format a unit's output document is stored in |
 | `pkg/jsonnum` | JSON decoding that keeps a number's text when a `float64` cannot hold it exactly |
@@ -138,7 +138,7 @@ type Message struct {
     // Metadata holds additional key-value pairs
     Metadata map[string]string `json:"metadata,omitempty"`
 
-    // EmbeddedNodes contains child nodes to be executed within the parent node (optional)
+    // EmbeddedNodes contains the inline nodes executed within the parent node (optional)
     EmbeddedNodes []EmbeddedNode `json:"embeddedNodes,omitempty"`
 
     // Connection contains connection details for the parent node (optional)
@@ -162,18 +162,19 @@ type Message struct {
 - **Payload**: Contains the field mappings and, on a result, the `BlobReference` (execution ID is stored in `Metadata["execution_id"]`, plugin type in `Metadata["plugin_type"]`)
 - **Output**: Contains `DestinationType` for routing information
 - **Metadata**: Flexible key-value pairs for additional information
-- **EmbeddedNodes**: Array of child nodes to execute within the parent node (for unit processing)
+- **EmbeddedNodes**: Array of inline nodes to execute within the parent node (for unit processing). The field
+  and its JSON name `embeddedNodes` keep their names, which runners on older images read
 - **Connection**: Connection details (ConnectionID, Type, Config) for database/API connections
 - **Schema**: Schema details (SchemaID, Name, Fields) for data validation
 - **Timestamps**: RFC3339 formatted creation and update timestamps
 
 #### Unit Processing
 
-Messages now support **unit processing** where a parent node can contain multiple embedded child nodes to be executed together. This enables atomic execution of related operations with proper field mapping between nodes.
+Messages now support **unit processing** where a parent node can contain multiple inline child nodes to be executed together. This enables atomic execution of related operations with proper field mapping between nodes.
 
 ```go
-// Create a message with embedded nodes (unit processing)
-embeddedNodes := []message.EmbeddedNode{
+// Create a message with inline nodes (unit processing)
+inlineNodes := []message.EmbeddedNode{
     {
         NodeID:         "child-node-1",
         PluginType:     "transform",
@@ -198,7 +199,7 @@ embeddedNodes := []message.EmbeddedNode{
 
 msg := message.NewWorkflowMessage("workflow-123", "run-456").
     WithNode("parent-node", nil).
-    WithEmbeddedNodes(embeddedNodes).
+    WithEmbeddedNodes(inlineNodes).
     WithConnection(&message.ConnectionDetails{
         ConnectionID: "conn-789",
         Type:         "postgres",
@@ -212,10 +213,10 @@ msg := message.NewWorkflowMessage("workflow-123", "run-456").
 ```
 
 **Key Features:**
-- **ExecutionOrder**: Controls the sequence of embedded node execution
+- **ExecutionOrder**: Controls the sequence of inline node execution
 - **FieldMappings**: Maps data between parent and child nodes or between child nodes
-- **Connection/Schema**: Shared across parent and embedded nodes for consistency
-- **Backward Compatible**: Messages without embedded nodes work as before
+- **Connection/Schema**: Shared across parent and inline nodes for consistency
+- **Backward Compatible**: Messages without inline nodes work as before
 
 ### Creating Messages
 
@@ -233,7 +234,7 @@ msg = message.NewMessage().
 
 ## StandardOutput Format
 
-All nodes (parent and embedded) output a standardized structure with reserved namespaces for consistent error handling and event routing.
+All nodes (parent and inline) output a standardized structure with reserved namespaces for consistent error handling and event routing.
 
 ### Output Structure
 

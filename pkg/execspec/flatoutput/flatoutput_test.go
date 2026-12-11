@@ -82,7 +82,7 @@ var flatCases = []struct {
 		want:   map[string]interface{}{"a": 1.0},
 	},
 	{
-		// Phase 1 counts and warns about such keys but leaves them as they are: a "/" inside a
+		// Elysium counts and warns about such keys but leaves them as they are: a "/" inside a
 		// field name reads back as nesting.
 		name:   "key holding a slash as phase 1 left it",
 		flat:   map[string]interface{}{"n-/obj/a/b": 1.0},
@@ -136,7 +136,7 @@ func TestPriorOutputsFromFlat(t *testing.T) {
 	}
 }
 
-// TestLongKeysSurvive pins bug 65: a flat path over 1000 characters used to be dropped without a log.
+// TestLongKeysSurvive pins a fixed defect: a flat path over 1000 characters used to be dropped without a log.
 // The key shapes match the e2e pin (tests/e2e/segments/test_edge_values.py, E2): an object output "obj"
 // holding a long key, plain and inside an indexed row.
 func TestLongKeysSurvive(t *testing.T) {

@@ -5,16 +5,16 @@ import (
 	"time"
 )
 
-// The three class streams segments travel on (contract §9.3). Zeus creates them at start; Elysium
-// consumes them. A plan v3 segment is never published to a per-plugin stream (§1.1, §9.5).
+// The three class streams segments travel on (Olympus/docs/architecture/event-streams.md). Zeus creates them at start; Elysium
+// consumes them. A plan v3 segment is never published to a per-plugin stream.
 const (
 	StreamSync  = "SEGMENTS_SYNC"
 	StreamAsync = "SEGMENTS_ASYNC"
 	StreamHeavy = "SEGMENTS_HEAVY"
 )
 
-// classStreams maps each class to its stream base and Elysium durable prefix (§9.3). The one table
-// Zeus and Elysium both read (§9.6, ST1).
+// classStreams maps each class to its stream base and Elysium durable prefix. The one table
+// Zeus and Elysium both read.
 var classStreams = []struct {
 	Class, Stream, Durable, RunnerKey string
 }{
@@ -60,20 +60,20 @@ func IsClassStream(name string) bool {
 	return false
 }
 
-// CapabilitiesBucket is the KV bucket Elysium pods write their Capability to (§5.2). No stack suffix,
-// like EXECUTION_HEARTBEATS, so the runner template's bucket loop covers it (§9.7).
+// CapabilitiesBucket is the KV bucket Elysium pods write their Capability to. No stack suffix,
+// like EXECUTION_HEARTBEATS, so the runner template's bucket loop covers it (Olympus/docs/operations/nats-operator-mode.md).
 const CapabilitiesBucket = "RUNNER_CAPABILITIES"
 
-// CapabilityTTL is how long an entry lives with no refresh: three missed writes (§5.2).
+// CapabilityTTL is how long an entry lives with no refresh: three missed writes.
 const CapabilityTTL = 90 * time.Second
 
-// CapabilityInterval is how often a pod rewrites its entry (§5.2).
+// CapabilityInterval is how often a pod rewrites its entry.
 const CapabilityInterval = 30 * time.Second
 
-// CloudRunnerToken is the runner token of the WeHub Cloud runner in subjects and keys (§5.2).
+// CloudRunnerToken is the runner token of the WeHub Cloud runner in subjects and keys.
 const CloudRunnerToken = "00000000-0000-0000-0000-000000000000"
 
-// CapabilityKey is "<runnerToken>.<podId>", the pod id's dots replaced by "_" (§5.2). An empty runner
+// CapabilityKey is "<runnerToken>.<podId>", the pod id's dots replaced by "_". An empty runner
 // id is the WeHub Cloud runner.
 func CapabilityKey(runnerID, podID string) string {
 	if runnerID == "" {

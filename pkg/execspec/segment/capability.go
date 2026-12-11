@@ -4,7 +4,7 @@ package segment
 const CapabilityVersion = 1
 
 // Capability is the value an Elysium pod writes to the RUNNER_CAPABILITIES bucket at
-// "<runnerToken>.<podId>" (§5.2, §5.3), so Zeus can tell whether a runner can run plan v3.
+// "<runnerToken>.<podId>" (Olympus/docs/services/elysium/data-model.md "RUNNER_CAPABILITIES KV bucket"), so Zeus can tell whether a runner can run plan v3.
 type Capability struct {
 	Version           int      `json:"version"` // CapabilityVersion
 	RunnerID          string   `json:"runnerId"`

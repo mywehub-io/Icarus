@@ -1,4 +1,4 @@
-// Package paths is the compiled form of a mapping path (workplans/segments-and-arrays contract §8).
+// Package paths is the compiled form of a mapping path (Olympus/docs/architecture/shared-contracts.md "Compiled paths").
 // Zeus compiles every mapping once at publish; the segment engine never parses path text.
 package paths
 
@@ -22,7 +22,7 @@ type Step struct {
 // itemPlaceholder is today's primitive array element marker ("/codes/$item").
 const itemPlaceholder = "$item"
 
-// ErrNotWritable is returned for a path that today's text cannot write unambiguously (§8.3).
+// ErrNotWritable is returned for a path that today's text cannot write unambiguously.
 var ErrNotWritable = errors.New("path cannot be written unambiguously")
 
 // Root is the whole value.
@@ -51,9 +51,9 @@ func (p Path) ListLevels() int {
 // IsRoot reports whether the path is the whole value.
 func (p Path) IsRoot() bool { return len(p.Steps) == 0 }
 
-// Parse compiles today's mapping text (§8.2). The leading "/" is optional, as today's resolver
+// Parse compiles today's mapping text. The leading "/" is optional, as today's resolver
 // trims it. An empty step ("//" inside, or a trailing "/") and a "$item" step are Each; every
-// other step is a field. A field that §8.3 cannot write back is refused: one holding "[" or "]",
+// other step is a field. A field that Format cannot write back is refused: one holding "[" or "]",
 // or starting with "$" (other than "$item").
 func Parse(s string) (Path, error) {
 	t := strings.TrimPrefix(s, "/")
@@ -67,7 +67,7 @@ func Parse(s string) (Path, error) {
 		case part == "" || part == itemPlaceholder:
 			steps = append(steps, Step{Each: true})
 		case strings.ContainsAny(part, "[]") || strings.HasPrefix(part, "$"):
-			return Path{}, fmt.Errorf("%w: %q has the field %q (contract §8.3)", ErrNotWritable, s, part)
+			return Path{}, fmt.Errorf("%w: %q has the field %q", ErrNotWritable, s, part)
 		default:
 			steps = append(steps, Step{Field: part})
 		}
@@ -84,7 +84,7 @@ func MustParse(s string) Path {
 	return p
 }
 
-// Format writes the path in today's syntax (§8.3): "/" then the steps joined by "/", an Each as an
+// Format writes the path in today's syntax: "/" then the steps joined by "/", an Each as an
 // empty step, so "//" inside and a trailing "/" at the end. The whole value is "/". A lone Each
 // is written "/$item", since "/" is the whole value. A field that is empty, holds "/", "[" or "]",
 // or starts with "$" is refused with ErrNotWritable.
@@ -105,7 +105,7 @@ func (p Path) Format() (string, error) {
 			continue
 		}
 		if s.Field == "" || strings.ContainsAny(s.Field, "/[]") || strings.HasPrefix(s.Field, "$") {
-			return "", fmt.Errorf("%w: the field %q (contract §8.3)", ErrNotWritable, s.Field)
+			return "", fmt.Errorf("%w: the field %q", ErrNotWritable, s.Field)
 		}
 		b.WriteString(s.Field)
 	}

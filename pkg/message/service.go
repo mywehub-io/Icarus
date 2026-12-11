@@ -593,7 +593,7 @@ func (s *MessageService) ReportSuccess(ctx context.Context, resultMessage Messag
 	if executionTimeMs > 0 {
 		resultMsg.WithExecutionTime(executionTimeMs)
 	}
-	// A plan v3 segment's events travel only as its rows' typed values (contract §3.4); the flat
+	// A plan v3 segment's events travel only as its rows' typed values; the flat
 	// events stay for plan v2.
 	eventsJSON := resultMessage.Metadata["events"]
 	if eventsJSON != "" && resultMessage.Segment == nil {
@@ -872,7 +872,7 @@ type reportErrorOptions struct {
 }
 
 // WithSegmentRows puts a failed plan v3 segment's identity and rows on the error result, as
-// ReportSuccess does for a segment that succeeded (contract §3.2; phase 7b step 6). The native
+// ReportSuccess does for a segment that succeeded. The native
 // segment engine knows each node's outcome when a segment fails; without it a failed result
 // carries no rows. A nil dispatch or no rows leaves the result as it was.
 func WithSegmentRows(d *segment.Dispatch, rows []segment.NodeStatusRow) ReportErrorOption {
@@ -998,9 +998,9 @@ func (s *MessageService) ensureSizeCap(ctx context.Context, stream jetstream.Str
 const resultPublishAttemptTimeout = 10 * time.Second
 
 // errorDetailOf reads the structured detail a failure carries, if any: the failing node (an
-// embedded runtime ProcessingError) and an author's code and message (an Error plugin's
+// inline runtime ProcessingError) and an author's code and message (an Error plugin's
 // CodedError). Both are found through the error chain by interface, so this package does not import
-// the embedded runtime. Returns nil when the chain carries neither.
+// the inline runtime. Returns nil when the chain carries neither.
 func errorDetailOf(err error) *ErrorDetail {
 	var detail ErrorDetail
 	var node interface {
@@ -1027,7 +1027,7 @@ func errorDetailOf(err error) *ErrorDetail {
 	return &detail
 }
 
-// withSegment copies a segment's identity and rows into its result (contract §3.2). A v2 segment's
+// withSegment copies a segment's identity and rows into its result. A v2 segment's
 // result is left unchanged.
 func withSegment(r *ResultMessage, out *Message) {
 	if out == nil || out.Segment == nil {

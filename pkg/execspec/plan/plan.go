@@ -12,19 +12,19 @@ import (
 // FormatSegments is plan v3: segments, compiled paths, per-node traits.
 const FormatSegments = 3
 
-// Segment kinds (§2.5).
+// Segment kinds.
 const (
 	KindLight = "light"
 	KindHeavy = "heavy"
 )
 
-// Mapping kinds (§2.2).
+// Mapping kinds.
 const (
 	MappingValue    = "value"
 	MappingEvent    = "event"
 	MappingError    = "error"
-	MappingIntoLoop = "intoLoop" // phase 10
-	MappingCollect  = "collect"  // phase 10
+	MappingIntoLoop = "intoLoop" // into a For each
+	MappingCollect  = "collect"  // into a Collect
 )
 
 // SegmentPlan is a workflow's plan v3. It never changes until the workflow is published again.
@@ -37,13 +37,13 @@ type SegmentPlan struct {
 	PlanHash       string          `json:"planHash"`        // "sha256:" + hex of this plan's canonical JSON with PlanHash ""
 	Nodes          map[string]Node `json:"nodes"`           // every node of the graph exactly once, keyed by node id
 	Segments       []Segment       `json:"segments"`        // topological order of the segment graph
-	Loops          []Loop          `json:"loops,omitempty"` // from phase 11 (§10.7)
+	Loops          []Loop          `json:"loops,omitempty"` // For each loops
 	// TimeoutRetries is rules limits.timeoutRetries at publish: how many time budget overruns of one
-	// segment are retried before the run fails (contract §14.14). Absent means DefaultTimeoutRetries,
-	// so a plan built under the default keeps the hash it had before the field (decision 49 (a)).
+	// segment are retried before the run fails (Olympus/docs/services/elysium/segment-rules.md rule
+	// 14.14). Absent means DefaultTimeoutRetries, so a default plan keeps the hash it had before the field.
 	TimeoutRetries *int `json:"timeoutRetries,omitempty"`
 	// ParallelItems and ChunkItems are rules loops.parallelItems and loops.chunkItems at publish
-	// (contract §4), set only on a plan with Loops and only when they differ from DefaultParallelItems
+	// (the segment rules file), set only on a plan with Loops and only when they differ from DefaultParallelItems
 	// and DefaultChunkItems, so a plan built under the default rules keeps its hash (as TimeoutRetries).
 	ParallelItems int `json:"parallelItems,omitempty"`
 	ChunkItems    int `json:"chunkItems,omitempty"`
@@ -116,8 +116,8 @@ type Node struct {
 	ConnectorStep *ConnectorStepInfo `json:"connectorStep,omitempty"`
 	LoopID        string             `json:"loopId,omitempty"`
 	// FileOutputs are the node's record ports ("/data") the engine writes as records files whatever
-	// segment their readers are in: CSV Parse's /data (phase 9 step 2, contract §12 "CSV Parse inside
-	// a segment"). Every mapping that reads such a port is RECORDS. Absent on every other node, so a
+	// segment their readers are in: CSV Parse's /data (Olympus/docs/flows/for-each-loop.md "Large lists
+	// and records files"). Every mapping that reads such a port is RECORDS. Absent on every other node, so a
 	// plan without one keeps its hash.
 	FileOutputs []string `json:"fileOutputs,omitempty"`
 }
@@ -158,7 +158,7 @@ type ConnectorStepInfo struct {
 	ResultNodeIDs      []string `json:"resultNodeIds"`
 }
 
-// Loop is a For each loop in plan v3 (phase 11, §10.7).
+// Loop is a For each loop in plan v3 (Olympus/docs/services/zeus/execution-planning.md "Loops").
 type Loop struct {
 	ID             string   `json:"id"`
 	ParentLoopID   string   `json:"parentLoopId,omitempty"`

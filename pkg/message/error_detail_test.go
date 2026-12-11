@@ -21,7 +21,7 @@ func (e *codedErr) Error() string      { return e.code + ": " + e.msg }
 func (e *codedErr) ErrorCode() string  { return e.code }
 func (e *codedErr) RawMessage() string { return e.msg }
 
-// TestErrorDetailOf pins the structured error detail ReportError attaches (workplans/connector D9).
+// TestErrorDetailOf pins the structured error detail ReportError attaches.
 func TestErrorDetailOf(t *testing.T) {
 	if d := errorDetailOf(errors.New("plain")); d != nil {
 		t.Fatalf("a plain error carries no detail, got %+v", d)

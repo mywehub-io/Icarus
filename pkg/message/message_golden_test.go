@@ -12,7 +12,7 @@ import (
 // updateGolden rewrites testdata/golden/*.json from the current code. The goldens were written
 // before the plan v3 fields (Message.Segment, ResultMessage.SegmentID and the rest) were added, so
 // this test proves a v2 message, with every new field unset, marshals byte for byte as before
-// (workplans/segments-and-arrays contract §1.1, phase 5 step 1).
+// (Olympus/docs/architecture/shared-contracts.md "Names on the wire").
 var updateGolden = flag.Bool("update-golden", false, "rewrite the v2 message golden files")
 
 func v2Message() Message {

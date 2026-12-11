@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Phase 9 step 5: triggerEntry is optional, false when absent, and written only when true, so an
+// triggerEntry is optional, false when absent, and written only when true, so an
 // entry from an older image reads as a pod that cannot run a trigger with folded members.
 func TestCapabilityTriggerEntryRoundTrip(t *testing.T) {
 	var c Capability

@@ -1,6 +1,6 @@
 package segment
 
-// Node statuses in a row (§3.3).
+// Node statuses in a row.
 const (
 	StatusSuccess = "success"
 	StatusFailed  = "failed"
@@ -8,7 +8,7 @@ const (
 	StatusNotRun  = "not_run"
 )
 
-// Skip reasons (§3.3).
+// Skip reasons.
 const (
 	SkipGateFalse       = "gate_false"
 	SkipUpstreamSkipped = "upstream_skipped"
@@ -27,9 +27,9 @@ type NodeStatusRow struct {
 	StartedAtMs int64  `json:"startedAtMs,omitempty"` // stamped at node start, not after the document write
 	EndedAtMs   int64  `json:"endedAtMs,omitempty"`
 	Attempt     int    `json:"attempt"`
-	Restored    bool   `json:"restored,omitempty"` // phase 7
+	Restored    bool   `json:"restored,omitempty"` // from a checkpoint
 
-	// Loop counts (phase 11).
+	// Loop counts.
 	ItemsIn       int64 `json:"itemsIn,omitempty"`
 	ItemsOut      int64 `json:"itemsOut,omitempty"`
 	ItemsFiltered int64 `json:"itemsFiltered,omitempty"`
@@ -40,15 +40,15 @@ type NodeStatusRow struct {
 	ErrorItemPath []int  `json:"errorItemPath,omitempty"`
 
 	OutputDocument string `json:"outputDocument,omitempty"` // fileref.DocumentPath(wf, run, node, "output")
-	OutputArchive  string `json:"outputArchive,omitempty"`  // phase 7
-	ItemLines      string `json:"itemLines,omitempty"`      // phase 11
+	OutputArchive  string `json:"outputArchive,omitempty"`  // per-node archive
+	ItemLines      string `json:"itemLines,omitempty"`      // For each item lines
 	// LoopID is the plan node's LoopID (the innermost loop it runs in; a For each's parent loop), for
-	// Athena's RunNode.loop_id (contract §3.7). Phase 11.
+	// Athena's RunNode.loop_id.
 	LoopID string       `json:"loopId,omitempty"`
 	Events []EventValue `json:"events,omitempty"`
 }
 
-// EventValue is one typed event output (§3.4). An absent port is not fired.
+// EventValue is one typed event output. An absent port is not fired.
 type EventValue struct {
 	Port  string `json:"port"` // the event port's path as text, e.g. "/true"
 	Fired bool   `json:"fired"`

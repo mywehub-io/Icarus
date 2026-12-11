@@ -58,10 +58,10 @@ var (
 
 // HL7Schema represents an HL7 message definition.
 type HL7Schema struct {
-	MessageType       string            `json:"messageType"`
-	Version           string            `json:"version,omitempty"`
-	Segments          []HL7SegmentDef   `json:"segments"`
-	Rules             []celhl7.CELRule  `json:"rules,omitempty"`
+	MessageType string           `json:"messageType"`
+	Version     string           `json:"version,omitempty"`
+	Segments    []HL7SegmentDef  `json:"segments"`
+	Rules       []celhl7.CELRule `json:"rules,omitempty"`
 }
 
 // HL7SegmentDef represents a segment or segment group.
@@ -77,13 +77,13 @@ type HL7SegmentDef struct {
 
 // HL7FieldDef represents a field in an HL7 schema definition.
 type HL7FieldDef struct {
-	Position   string            `json:"position"`
-	Name       string            `json:"name,omitempty"`
-	Length     int               `json:"length"`
-	DataType   string            `json:"dataType"`
-	Usage      string            `json:"usage"`
-	Rpt        string            `json:"rpt"`
-	TableID    *string           `json:"tableId,omitempty"`
+	Position string  `json:"position"`
+	Name     string  `json:"name,omitempty"`
+	Length   int     `json:"length"`
+	DataType string  `json:"dataType"`
+	Usage    string  `json:"usage"`
+	Rpt      string  `json:"rpt"`
+	TableID  *string `json:"tableId,omitempty"`
 }
 
 // Validate validates the HL7 schema definition (structural only).

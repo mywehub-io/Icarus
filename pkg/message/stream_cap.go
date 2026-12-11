@@ -118,7 +118,7 @@ const (
 // until a consumer acknowledges them (WorkQueue), so the cap bounds only real backlog rather than
 // work already done, and a full stream refuses new messages (DiscardNew): the publisher gets an
 // error it can act on (Hermes answers 503, Zeus retries the dispatch) instead of the oldest
-// unconsumed message being dropped without a trace (workplan infra-fault-tolerance, D3).
+// unconsumed message being dropped without a trace.
 //
 // Retention cannot change in place (NATS 2.10: "can not change retention policy to/from
 // workqueue"), so a stream created before this keeps limits retention until it is migrated
@@ -214,7 +214,7 @@ func HeartbeatBucketConfig() jetstream.KeyValueConfig {
 }
 
 // CapabilitiesBucketConfig is the configuration RUNNER_CAPABILITIES is created with
-// (workplans/segments-and-arrays contract §5.2): an Elysium pod's capability entry lives 90 s without
+// (see Olympus/docs/services/elysium/data-model.md): an Elysium pod's capability entry lives 90 s without
 // a refresh, one value per key. Whichever side finds the bucket missing first creates it (an Elysium
 // pod on its first write, Zeus's watcher at start), so both take it from here.
 func CapabilitiesBucketConfig() jetstream.KeyValueConfig {
@@ -227,7 +227,7 @@ func CapabilitiesBucketConfig() jetstream.KeyValueConfig {
 }
 
 // CheckpointsBucketConfig is the configuration SEGMENT_CHECKPOINTS is created with
-// (workplans/segments-and-arrays contract §6.1): a segment's pointer lives 24 h without a write, one
+// (see Olympus/docs/services/elysium/data-model.md): a segment's pointer lives 24 h without a write, one
 // value per key. Only Elysium pods use the bucket; the first to find it missing creates it.
 func CheckpointsBucketConfig() jetstream.KeyValueConfig {
 	return jetstream.KeyValueConfig{

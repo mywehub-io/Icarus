@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"sync"
 
 	"github.com/wehubfusion/Icarus/pkg/fileref"
@@ -296,12 +297,25 @@ func (v *Validator) validateArrayIntoState(arr []interface{}, prop *Property, pa
 	}
 }
 
+// sortedPropertyNames is the order an object's fields are validated in: by name, so the same input
+// gives the same errors in the same order on every run, and stop-on-first-error always stops at the
+// same field (a map's own order changes from run to run).
+func sortedPropertyNames(props map[string]*Property) []string {
+	names := make([]string, 0, len(props))
+	for name := range props {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // validateObjectIntoState validates object properties, appending to state; stops when state is full.
 func (v *Validator) validateObjectIntoState(obj map[string]interface{}, prop *Property, path string, state *validationState) {
 	if prop.Properties == nil {
 		return
 	}
-	for propName, propDef := range prop.Properties {
+	for _, propName := range sortedPropertyNames(prop.Properties) {
+		propDef := prop.Properties[propName]
 		if state.shouldStop() {
 			return
 		}
@@ -727,7 +741,8 @@ func (v *Validator) validateObject(obj map[string]interface{}, prop *Property, p
 		return errors
 	}
 
-	for propName, propDef := range prop.Properties {
+	for _, propName := range sortedPropertyNames(prop.Properties) {
+		propDef := prop.Properties[propName]
 		value, exists := obj[propName]
 		propPath := fmt.Sprintf("%s.%s", path, propName)
 

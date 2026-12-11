@@ -31,7 +31,7 @@ func (p *pubJS) CreateConsumer(context.Context, string, jetstream.ConsumerConfig
 	return nil, errors.New("not used")
 }
 
-// A plan v3 segment's result carries its events only as rows (contract §3.4): the flat events are
+// A plan v3 segment's result carries its events only as rows: the flat events are
 // not copied onto it. A plan v2 result keeps them.
 func TestSegmentResultCarriesNoFlatEvents(t *testing.T) {
 	for _, v3 := range []bool{false, true} {

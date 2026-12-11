@@ -6,19 +6,19 @@ import (
 	"github.com/wehubfusion/Icarus/pkg/fileref"
 )
 
-// CheckpointsBucket is the KV bucket a native segment's checkpoint pointer lives in (contract §6.1).
+// CheckpointsBucket is the KV bucket a native segment's checkpoint pointer lives in (see Olympus/docs/services/elysium/data-model.md).
 // No stack suffix, like EXECUTION_HEARTBEATS, so the runner template's bucket loop covers it.
 const CheckpointsBucket = "SEGMENT_CHECKPOINTS"
 
-// CheckpointTTL is how long a pointer lives with no write (contract §6.1): the backstop for a
+// CheckpointTTL is how long a pointer lives with no write: the backstop for a
 // delete after the ack that did not happen.
 const CheckpointTTL = 24 * time.Hour
 
 // CheckpointFormat is Checkpoint.Version, the format a pod lists in Capability.CheckpointFormats.
 const CheckpointFormat = 1
 
-// Checkpoint is the value of a segment's pointer (contract §6.2): every node of the segment finished
-// so far, each with its own per-node archive (§6.3), under the closure rule.
+// Checkpoint is the value of a segment's pointer: every node of the segment finished
+// so far, each with its own per-node archive, under the closure rule.
 type Checkpoint struct {
 	Version        int        `json:"v"` // CheckpointFormat
 	ExecutionID    string     `json:"exec"`
@@ -40,7 +40,7 @@ type DoneNode struct {
 }
 
 // CheckpointKey is "<runnerScope>.<workflowId>.<runId>.<segmentId>", built as a scoped execution
-// heartbeat key is (contract §6.1): the runner scope prefix for a customer runner, none for the WeHub
+// heartbeat key is: the runner scope prefix for a customer runner, none for the WeHub
 // Cloud runner.
 func CheckpointKey(runnerScope, workflowID, runID, segmentID string) string {
 	k := workflowID + "." + runID + "." + segmentID
@@ -50,7 +50,7 @@ func CheckpointKey(runnerScope, workflowID, runID, segmentID string) string {
 	return runnerScope + "." + k
 }
 
-// NodeArchivePath is a node's per-node archive path (contract §6.3):
+// NodeArchivePath is a node's per-node archive path:
 // "results/{wf}/{run}/_checkpoints/{segmentId}/{nodeId}.zip", under the run prefix.
 func NodeArchivePath(workflowID, runID, segmentID, nodeID string) string {
 	return fileref.RunPrefix(workflowID, runID) + "_checkpoints/" +

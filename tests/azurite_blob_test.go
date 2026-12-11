@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/google/uuid"
 	"github.com/wehubfusion/Icarus/pkg/storage"
 	"go.uber.org/zap"
@@ -90,7 +91,27 @@ func newAzuriteClient(t *testing.T) (*storage.AzureBlobClient, string) {
 		}
 		t.Fatalf("Azurite is reachable but rejected a probe write: %v", err)
 	}
+	// The probe created the container. Delete it with everything in it when the test ends: the
+	// local Azurite holds blobs in a capped amount of memory, and the containers these tests left
+	// behind (8 MB for the large-blob case, 100 MB for the file store one) were part of what filled it.
+	t.Cleanup(func() { deleteAzuriteContainer(t, container) })
 	return client, container
+}
+
+// deleteAzuriteContainer removes a container newAzuriteClient made. A failure is logged, not
+// fatal: the test's own verdict is already decided.
+func deleteAzuriteContainer(t *testing.T, container string) {
+	t.Helper()
+	svc, err := azblob.NewClientFromConnectionString(azuriteConnectionString(), nil)
+	if err != nil {
+		t.Logf("cleanup: client for container %s: %v", container, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := svc.DeleteContainer(ctx, container, nil); err != nil {
+		t.Logf("cleanup: delete container %s: %v", container, err)
+	}
 }
 
 // isUnreachable distinguishes "the emulator is not there" from "the emulator said no".

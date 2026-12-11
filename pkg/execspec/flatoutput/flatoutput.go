@@ -28,7 +28,31 @@ func PriorOutputsFromFlat(flat map[string]interface{}) map[string]map[string]int
 	return out
 }
 
-// FiredKey is the output key under which Elysium records the ports a node fired (D39).
+// MaxArrayIndex is the largest array index a flat key may name. The reader allocates the array up to
+// the index, so an index above it (or one with more digits than an int holds) is skipped like any other
+// malformed index rather than allocating that much or panicking: ten million positions, far above any
+// list the engine writes, and at most 160 MB for one array of interface values.
+const MaxArrayIndex = 10_000_000
+
+// parseIndex reads the digits between "[" and "]" of a flat key. It reports false for a non-digit, or
+// for a value above MaxArrayIndex, stopping before the value can overflow. No digits read as 0, as the
+// reader has always taken "[]".
+func parseIndex(digits string) (int, bool) {
+	index := 0
+	for i := 0; i < len(digits); i++ {
+		c := digits[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		index = index*10 + int(c-'0')
+		if index > MaxArrayIndex {
+			return 0, false
+		}
+	}
+	return index, true
+}
+
+// FiredKey is the output key under which Elysium records the ports a node fired.
 const FiredKey = "@fired"
 
 // ExtractNodeData extracts and restructures data from flat output format.
@@ -41,7 +65,7 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 
 	// Root key "nodeId-/" (path "") holds the whole payload for single-output nodes (e.g. stage object).
 	var rootValue interface{}
-	// The node's fired set ("nodeId-/@fired", Elysium's D39) sits beside the root key without making
+	// The node's fired set ("nodeId-/@fired", written by Elysium) sits beside the root key without making
 	// it one of many: it is the engine's record of the ports the node fired, not a field.
 	var firedSet interface{}
 	hasFired := false
@@ -92,16 +116,7 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 				}
 			}
 			if closeBracketIdx > bracketIdx {
-				// Parse index manually
-				index := 0
-				for i := bracketIdx + 1; i < closeBracketIdx; i++ {
-					if pathWithIndex[i] < '0' || pathWithIndex[i] > '9' {
-						index = -1
-						break
-					}
-					index = index*10 + int(pathWithIndex[i]-'0')
-				}
-				if index >= 0 && index+1 > arraySizes[fieldName] {
+				if index, ok := parseIndex(pathWithIndex[bracketIdx+1 : closeBracketIdx]); ok && index+1 > arraySizes[fieldName] {
 					arraySizes[fieldName] = index + 1
 				}
 			}
@@ -188,13 +203,9 @@ func setValueWithIndices(result map[string]interface{}, path string, value inter
 		return
 	}
 
-	// Parse the index manually (faster than fmt.Sscanf)
-	index := 0
-	for i := bracketIdx + 1; i < closeBracketIdx; i++ {
-		if path[i] < '0' || path[i] > '9' {
-			return // Invalid index
-		}
-		index = index*10 + int(path[i]-'0')
+	index, ok := parseIndex(path[bracketIdx+1 : closeBracketIdx])
+	if !ok {
+		return // a malformed or out-of-range index: the key is skipped
 	}
 
 	// Get or create the array

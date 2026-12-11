@@ -83,7 +83,7 @@ func refused(t *testing.T, name string, err error) *InvalidError {
 	return ie
 }
 
-// Contract §4.3: each refusal.
+// Each refusal of Validate.
 func TestRefusals(t *testing.T) {
 	edit := func(old, new string) []byte {
 		s := string(loadDefault(t))

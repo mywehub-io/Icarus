@@ -2,7 +2,7 @@ package fileref
 
 import "encoding/json"
 
-// A {files:[...]} list (D2) is how a multipart HTTP trigger, and later any node taking several
+// A {files:[...]} list is how a multipart HTTP trigger, and later any node taking several
 // files, carries them: each item is a reference plus the form key it arrived under,
 //
 //	{"$file": {"path": "...", "size": 12, ...}, "key": "upload"}

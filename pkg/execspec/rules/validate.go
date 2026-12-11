@@ -5,7 +5,7 @@ import (
 	"sort"
 )
 
-// Validate checks a parsed rule set (contract §4.3). knownPluginTypes is the set of plugin types
+// Validate checks a parsed rule set. knownPluginTypes is the set of plugin types
 // the caller knows (Zeus: the keys of knownStreamBases plus the inline types with no stream); when
 // it is nil the plugin type check is skipped. Every problem found is listed, not only the first.
 // The error is an *InvalidError with Code CodeInvalid.

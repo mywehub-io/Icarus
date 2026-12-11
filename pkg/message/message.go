@@ -78,7 +78,7 @@ type FieldMapping struct {
 	IsEventTrigger       bool     `json:"isEventTrigger,omitempty"` // True when this mapping is an event trigger (conditional execution)
 	// ValueType is what the source port carries, from the plan (Zeus resolves the port type):
 	// "" for data, ValueTypeByte for a file reference, ValueTypeRecords for a record stream.
-	// Only a mapping typed here may hand a node a fileref.FileRef it will open (decisions D11).
+	// Only a mapping typed here may hand a node a fileref.FileRef it will open.
 	ValueType string `json:"valueType,omitempty"`
 }
 
@@ -110,14 +110,15 @@ type SchemaDetails struct {
 	Type     string          `json:"type,omitempty"` // "JSON"|"CSV"|"HL7"; omitempty = backwards compat
 }
 
-// EmbeddedNode represents a node to be executed within a parent node
+// EmbeddedNode is an inline node: one executed within a parent node, in the same process. The type
+// and the JSON name embeddedNodes keep their names, which runners on older images read.
 type EmbeddedNode struct {
 	NodeID         string             `json:"nodeId"`
 	Label          string             `json:"label,omitempty"`
 	PluginType     string             `json:"pluginType"`
 	Action         string             `json:"action,omitempty"` // Action name from node schema (e.g. "JSON Parser"); used to derive operation for processors
 	Configuration  json.RawMessage    `json:"configuration"`
-	Depth          int                `json:"depth"` // Dependency depth within the embedded context
+	Depth          int                `json:"depth"` // Dependency depth within the inline context
 	ExecutionOrder int                `json:"executionOrder"`
 	FieldMappings  []FieldMapping     `json:"fieldMappings,omitempty"`
 	Connection     *ConnectionDetails `json:"connection,omitempty"`
@@ -146,7 +147,7 @@ type Message struct {
 	// Metadata holds additional key-value pairs for the message
 	Metadata map[string]string `json:"metadata,omitempty"`
 
-	// EmbeddedNodes contains child nodes to be executed within the parent node
+	// EmbeddedNodes contains the inline nodes executed within the parent node
 	EmbeddedNodes []EmbeddedNode `json:"embeddedNodes,omitempty"`
 
 	// Connection contains connection details for the parent node
@@ -161,18 +162,18 @@ type Message struct {
 	// UpdatedAt is the timestamp when the message was last updated
 	UpdatedAt string `json:"updatedAt"`
 
-	// Segment is set only for a plan v3 dispatch (workplans/segments-and-arrays contract §3.1). A
-	// runner that does not know it never sees it: segments travel only on the class streams (§9.5).
+	// Segment is set only for a plan v3 dispatch (Olympus/docs/architecture/shared-contracts.md). A
+	// runner that does not know it never sees it: segments travel only on the class streams.
 	// EmbeddedNodes and Payload.FieldMappings are empty on a segment, except while a segment is one
-	// v2 segment (Olympus phase 5 bridge), when they are the segment's.
+	// v2 segment (the plan v2 bridge), when they are the segment's.
 	Segment *segment.Dispatch `json:"segment,omitempty"`
 
 	// SegmentRows are a segment engine's rows for the segment it ran, set on the processor's output
 	// only, never on a dispatch. The success report copies them, with the Segment's id, plan hash
-	// and archive format, into the ResultMessage (contract §3.2).
+	// and archive format, into the ResultMessage.
 	SegmentRows []segment.NodeStatusRow `json:"segmentRows,omitempty"`
 	// SegmentResumedFromSeq is the checkpoint pointer seq a native segment resumed from, 0 for none
-	// (segments-and-arrays contract §6.5); withSegment copies it into ResultMessage.ResumedFromSeq.
+	// (see Olympus/docs/services/elysium/data-model.md); withSegment copies it into ResultMessage.ResumedFromSeq.
 	SegmentResumedFromSeq int64 `json:"segmentResumedFromSeq,omitempty"`
 
 	// jsMsg holds the original JetStream message for acknowledgment (not serialized)
@@ -263,7 +264,7 @@ func (m *Message) WithOutput(destinationType string) *Message {
 	return m
 }
 
-// WithEmbeddedNodes adds embedded nodes to the message
+// WithEmbeddedNodes adds inline nodes to the message
 func (m *Message) WithEmbeddedNodes(nodes []EmbeddedNode) *Message {
 	m.EmbeddedNodes = nodes
 	m.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -400,23 +401,23 @@ func AttachJetStreamMetadata(m *Message, jsMsg jetstream.Msg) {
 	m.Metadata[MetaJetStreamNumPending] = strconv.FormatUint(meta.NumPending, 10)
 }
 
-// ValidateEmbeddedNodes validates the embedded nodes structure
+// ValidateEmbeddedNodes validates the inline nodes structure
 func (m *Message) ValidateEmbeddedNodes() error {
 	if len(m.EmbeddedNodes) == 0 {
-		return nil // No embedded nodes is valid
+		return nil // No inline nodes is valid
 	}
 
 	// Check for duplicate node IDs
 	seen := make(map[string]bool)
 	for _, node := range m.EmbeddedNodes {
 		if node.NodeID == "" {
-			return fmt.Errorf("embedded node missing NodeID")
+			return fmt.Errorf("inline node missing NodeID")
 		}
 		if node.PluginType == "" {
-			return fmt.Errorf("embedded node %s missing PluginType", node.NodeID)
+			return fmt.Errorf("inline node %s missing PluginType", node.NodeID)
 		}
 		if seen[node.NodeID] {
-			return fmt.Errorf("duplicate embedded node ID: %s", node.NodeID)
+			return fmt.Errorf("duplicate inline node ID: %s", node.NodeID)
 		}
 		seen[node.NodeID] = true
 	}
@@ -424,7 +425,7 @@ func (m *Message) ValidateEmbeddedNodes() error {
 	// Validate execution order sequence
 	for _, node := range m.EmbeddedNodes {
 		if node.ExecutionOrder < 0 {
-			return fmt.Errorf("embedded node %s has negative execution order", node.NodeID)
+			return fmt.Errorf("inline node %s has negative execution order", node.NodeID)
 		}
 	}
 
@@ -432,7 +433,7 @@ func (m *Message) ValidateEmbeddedNodes() error {
 	for _, node := range m.EmbeddedNodes {
 		for _, mapping := range node.FieldMappings {
 			if mapping.SourceNodeID != "" && mapping.SourceNodeID != m.Node.NodeID {
-				// Check if source is another embedded node
+				// Check if source is another inline node
 				found := false
 				for _, other := range m.EmbeddedNodes {
 					if other.NodeID == mapping.SourceNodeID {
@@ -450,12 +451,12 @@ func (m *Message) ValidateEmbeddedNodes() error {
 	return nil
 }
 
-// HasEmbeddedNodes returns true if this message represents a segment (has embedded nodes)
+// HasEmbeddedNodes returns true if this message represents a segment (has inline nodes)
 func (m *Message) HasEmbeddedNodes() bool {
 	return len(m.EmbeddedNodes) > 0
 }
 
-// GetEmbeddedNodeByID returns an embedded node by its ID
+// GetEmbeddedNodeByID returns an inline node by its ID
 func (m *Message) GetEmbeddedNodeByID(nodeID string) *EmbeddedNode {
 	for i := range m.EmbeddedNodes {
 		if m.EmbeddedNodes[i].NodeID == nodeID {
@@ -465,7 +466,7 @@ func (m *Message) GetEmbeddedNodeByID(nodeID string) *EmbeddedNode {
 	return nil
 }
 
-// GetEmbeddedNodesByOrder returns embedded nodes sorted by execution order
+// GetEmbeddedNodesByOrder returns inline nodes sorted by execution order
 func (m *Message) GetEmbeddedNodesByOrder() []EmbeddedNode {
 	if len(m.EmbeddedNodes) == 0 {
 		return nil
@@ -535,12 +536,12 @@ type ResultMessage struct {
 	// result consumer (e.g. Zeus's result_consumer.go) before it starts its own span.
 	TraceParent string `json:"trace_parent,omitempty"`
 
-	// Plan v3 (workplans/segments-and-arrays contract §3.2). A v2 segment's result sets none of these.
+	// Plan v3 (Olympus/docs/architecture/shared-contracts.md "Result message (Elysium to Zeus)"). A v2 segment's result sets none of these.
 	SegmentID       string                  `json:"segment_id,omitempty"`        // the segment id (also NodeID)
 	PlanHash        string                  `json:"plan_hash,omitempty"`         // the plan the segment ran from
 	ArchiveFormat   int                     `json:"archive_format,omitempty"`    // 2
 	Nodes           []segment.NodeStatusRow `json:"nodes,omitempty"`             // one row per node, Dispatch.Nodes order
-	ResumedFromSeq  int64                   `json:"resumed_from_seq,omitempty"`  // checkpoint seq used, 0 = none (phase 7)
+	ResumedFromSeq  int64                   `json:"resumed_from_seq,omitempty"`  // checkpoint seq used, 0 = none
 	EntryInputBytes int64                   `json:"entry_input_bytes,omitempty"` // bytes read across the boundary
 
 	// Timestamps
@@ -556,8 +557,8 @@ type ResultError struct {
 	Retryable bool   `json:"retryable"`      // Whether the error is retryable (transient vs permanent)
 	Type      string `json:"type,omitempty"` // Error type (e.g., "internal", "bad_request", "not_found")
 	// Detail names the node inside the segment that failed and carries its own message, when the
-	// failure says so. Zeus composes a connector step's error event from it (workplans/connector
-	// D9): the failing step's label, and an Error step's code and message exactly as authored.
+	// failure says so. Zeus composes a connector step's error event from it (Olympus/docs/services/apollo/
+	// connectors.md): the failing step's label, and an Error step's code and message exactly as authored.
 	Detail *ErrorDetail `json:"detail,omitempty"`
 }
 
@@ -570,8 +571,8 @@ type ErrorDetail struct {
 	Code string `json:"code,omitempty"`
 	// Message is the failing node's own message, without the segment's wrapping text.
 	Message string `json:"message,omitempty"`
-	// ItemPath is the failing item's index per loop level, outermost first (segments-and-arrays
-	// contract §3.2, LOOP_ITEM_FAILED).
+	// ItemPath is the failing item's index per loop level, outermost first (on
+	// LOOP_ITEM_FAILED).
 	ItemPath []int `json:"item_path,omitempty"`
 }
 

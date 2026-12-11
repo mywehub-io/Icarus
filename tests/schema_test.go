@@ -697,8 +697,8 @@ func TestSchemaEngine(t *testing.T) {
 			[]byte(inputData),
 			[]byte(schemaJSON),
 			schema.ProcessOptions{
-				ApplyDefaults:    true,
-				StructureData:    false,
+				ApplyDefaults: true,
+				StructureData: false,
 			},
 		)
 
@@ -751,8 +751,8 @@ func TestSchemaEngine(t *testing.T) {
 			[]byte(inputData),
 			[]byte(schemaJSON),
 			schema.ProcessOptions{
-				ApplyDefaults:    true,
-				StructureData:    false,
+				ApplyDefaults: true,
+				StructureData: false,
 			},
 		)
 
@@ -847,8 +847,8 @@ func TestSchemaEngine(t *testing.T) {
 			[]byte(inputData),
 			[]byte(schemaJSON),
 			schema.ProcessOptions{
-				ApplyDefaults:    false,
-				StructureData:    false,
+				ApplyDefaults: false,
+				StructureData: false,
 			},
 		)
 
@@ -894,8 +894,8 @@ func TestSchemaEngine(t *testing.T) {
 			[]byte(inputData),
 			[]byte(schemaJSON),
 			schema.ProcessOptions{
-				ApplyDefaults:    false,
-				StructureData:    true,
+				ApplyDefaults: false,
+				StructureData: true,
 			},
 		)
 
@@ -972,8 +972,8 @@ func TestSchemaEngine(t *testing.T) {
 			[]byte(inputData),
 			[]byte(schemaJSON),
 			schema.ProcessOptions{
-				ApplyDefaults:    true,
-				StructureData:    true,
+				ApplyDefaults: true,
+				StructureData: true,
 			},
 		)
 
@@ -1199,8 +1199,7 @@ func TestSchemaEdgeCases(t *testing.T) {
 		result, err := engine.ProcessWithSchema(
 			[]byte(inputData),
 			[]byte(schemaJSON),
-			schema.ProcessOptions{
-			},
+			schema.ProcessOptions{},
 		)
 
 		if err != nil {
@@ -1229,8 +1228,7 @@ func TestSchemaEdgeCases(t *testing.T) {
 		result, err := engine.ProcessWithSchema(
 			[]byte(inputData),
 			[]byte(schemaJSON),
-			schema.ProcessOptions{
-			},
+			schema.ProcessOptions{},
 		)
 
 		if err != nil {
@@ -1330,7 +1328,7 @@ func TestSchemaEdgeCases(t *testing.T) {
 			[]byte(inputData),
 			[]byte(schemaJSON),
 			schema.ProcessOptions{
-				ApplyDefaults:    true,
+				ApplyDefaults: true,
 			},
 		)
 
@@ -1675,8 +1673,8 @@ func TestSchemaByteType(t *testing.T) {
 			[]byte(inputData),
 			[]byte(schemaJSON),
 			schema.ProcessOptions{
-				ApplyDefaults:    false,
-				StructureData:    false,
+				ApplyDefaults: false,
+				StructureData: false,
 			},
 		)
 

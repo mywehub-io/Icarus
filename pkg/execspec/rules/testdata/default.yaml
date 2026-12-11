@@ -1,4 +1,4 @@
-# A copy of the phase 5 default rules file (workplans/segments-and-arrays contract §4.2). Zeus's
+# An earlier copy of the default rules file (Olympus/docs/services/zeus/configuration.md). Zeus's
 # own copy is zeus/internal/planner/rules/default.yaml; this one only proves the schema parses it.
 version: "s1-2026-12.1"
 planner:

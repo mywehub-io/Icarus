@@ -6,7 +6,7 @@ import (
 )
 
 // ErrHasEach is returned by Get and Set for a path with an Each step: plan v3 holds no repeating
-// mapping (contract §14.13), and loop paths are phase 11's.
+// mapping (Olympus/docs/services/elysium/segment-rules.md rule 14.13), and loop paths are not read here.
 var ErrHasEach = errors.New("path has an Each step")
 
 // Get reads the value at a path of field steps, descending only through objects
