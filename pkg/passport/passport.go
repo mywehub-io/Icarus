@@ -4,8 +4,8 @@
 //
 // A passport is a short-lived ES256 JWT that Cerberus issues and every sidecar verifies against
 // Cerberus's key set. It names the person (uid), the organisation (org) and what the call is for
-// (ptype: request, job, maintenance or run), so a service reads the organisation from the passport and
-// not from a header the caller chose. The claim names are the contract in Olympus
+// (ptype: request, job, maintenance, run or staff), so a service reads the organisation from the
+// passport and not from a header the caller chose. The claim names are the contract in Olympus
 // docs/architecture/shared-contracts.md ("Passport").
 //
 // The package checks no signature, expiry or key: the sidecar's RequestAuthentication does that,
@@ -40,9 +40,14 @@ const (
 	// for, the deployment's organisation and the resources the deployment references; no person.
 	// Cerberus issues it at the internal gateway from the runner's certificate.
 	TypeRun Type = "run"
+	// TypeStaff names a WeHub staff member acting as staff: a person and no organisation. Cerberus
+	// issues it at the admin gateway, only to a person who holds a staff role at the cluster scope,
+	// and counts only the person's cluster-scope roles for it, in whichever organisation a request
+	// names.
+	TypeStaff Type = "staff"
 )
 
-// Actor is a request passport's actor claim: who the passport's uid is.
+// Actor is a request or staff passport's actor claim: who the passport's uid is.
 type Actor string
 
 const (
@@ -71,18 +76,19 @@ type Identity struct {
 	// for a job a workload started.
 	UserID string
 	// Actor is a request passport's actor: ActorPerson or ActorServiceAccount. A request passport
-	// without the claim, issued before it existed, is a person's. Empty for other passport types and
-	// for an Entra token.
+	// without the claim, issued before it existed, is a person's. A staff passport's is always
+	// ActorPerson. Empty for other passport types and for an Entra token.
 	Actor Actor
-	// Organization is the organisation a request, job or run passport acts in. Always empty for an
-	// Entra token, whose organisation comes from the request (see Organization).
+	// Organization is the organisation a request, job or run passport acts in. Always empty for a
+	// maintenance or staff passport and for an Entra token, whose organisation comes from the request
+	// (see Organization).
 	Organization string
 	// Name and Email are the person's display name and address, when the token carries them.
 	Name  string
 	Email string
-	// Service is the mesh principal a passport was issued to (svc): the entry point of a request
-	// passport, the executor of a job passport, the workload of a maintenance passport, the runner's
-	// SPIFFE id (runners.<env domain>/runner/<id>) of a run passport.
+	// Service is the mesh principal a passport was issued to (svc): the entry point of a request or
+	// staff passport, the executor of a job passport, the workload of a maintenance passport, the
+	// runner's SPIFFE id (runners.<env domain>/runner/<id>) of a run passport.
 	Service string
 	// Purpose is a maintenance passport's purpose.
 	Purpose string
@@ -171,8 +177,9 @@ func (c Config) Identity(claims map[string]any) (Identity, error) {
 }
 
 // Organization returns the organisation a request acts in. A request, job or run passport names it, and
-// header, the organisation the client sent (X-Client-Id), may only repeat it. A maintenance passport
-// and an Entra token name none, so it is header.
+// header, the organisation the client sent (X-Client-Id), may only repeat it. A maintenance or staff
+// passport and an Entra token name none, so it is header. For a staff passport, Cerberus decides
+// whether its person may act there: only the person's roles at the cluster scope count.
 func Organization(id Identity, header string) (string, error) {
 	header = strings.TrimSpace(header)
 	if id.Organization == "" {
@@ -241,12 +248,19 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 		refs, ok := references(claims["refs"])
 		need(ok, "refs")
 		id.References = refs
+	case TypeStaff:
+		// The shape Cerberus issues at the admin gateway: the person, the gateway as svc, actor
+		// person, and no organisation. Cerberus never issues one to a service account.
+		need(uuidPattern.MatchString(id.UserID), "uid")
+		need(id.Service != "", "svc")
+		need(id.Organization == "", "no org")
+		need(id.Actor == ActorPerson, "actor person")
 	default:
 		return Identity{}, fmt.Errorf("%w: unknown ptype %q", ErrMalformed, t)
 	}
-	// Only a request passport says who its uid is. On any other type the claim means something is
-	// wrong, so the passport is refused rather than read without it.
-	need(t == TypeRequest || id.Actor == "", "no actor")
+	// Only a request or staff passport says who its uid is. On any other type the claim means
+	// something is wrong, so the passport is refused rather than read without it.
+	need(t == TypeRequest || t == TypeStaff || id.Actor == "", "no actor")
 	if len(missing) > 0 {
 		return Identity{}, fmt.Errorf("%w: %s passport needs %s", ErrMalformed, t, strings.Join(missing, ", "))
 	}

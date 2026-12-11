@@ -287,3 +287,48 @@ func TestRunPassportRefusals(t *testing.T) {
 		t.Errorf("no refs: %v", err)
 	}
 }
+
+const staffPassport = `{"iss":"` + issuer + `","aud":["wehub-platform"],"sub":"` + oid + `","uid":"` + oid +
+	`","ptype":"staff","actor":"person","svc":"cluster.local/ns/olympus-uat/sa/admin-ingressgateway",` +
+	`"name":"Ada Lovelace","email":"ada@example.test","exp":1764500000,"jti":"j-staff"}`
+
+// A staff passport names a person and no organisation. Organization takes the header, and Cerberus
+// decides whether the person's cluster-scope roles allow it there.
+func TestStaffPassport(t *testing.T) {
+	id, err := cfg.Identity(claims(t, staffPassport))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !id.Passport || id.Type != TypeStaff || id.UserID != oid || id.Organization != "" ||
+		id.Actor != ActorPerson || id.AppOnly || !id.NamesPerson() ||
+		id.Service != "cluster.local/ns/olympus-uat/sa/admin-ingressgateway" || id.Email != "ada@example.test" {
+		t.Fatalf("%+v", id)
+	}
+	for _, header := range []string{org, other} {
+		if got, err := Organization(id, header); err != nil || got != header {
+			t.Errorf("staff passport takes the header %q: %q %v", header, got, err)
+		}
+	}
+	if got, err := Organization(id, ""); err != nil || got != "" {
+		t.Errorf("no header: %q %v", got, err)
+	}
+}
+
+func TestStaffPassportRefusals(t *testing.T) {
+	base := `"iss":"` + issuer + `","aud":"wehub-platform","ptype":"staff","svc":"gw"`
+	for name, js := range map[string]string{
+		"with org":        `{` + base + `,"uid":"` + oid + `","actor":"person","org":"` + org + `"}`,
+		"without uid":     `{` + base + `,"actor":"person"}`,
+		"uid not uuid":    `{` + base + `,"uid":"JOB-1","actor":"person"}`,
+		"without actor":   `{` + base + `,"uid":"` + oid + `"}`,
+		"service account": `{` + base + `,"uid":"` + oid + `","actor":"service_account"}`,
+		"without svc":     `{"iss":"` + issuer + `","aud":"wehub-platform","ptype":"staff","uid":"` + oid + `","actor":"person"}`,
+	} {
+		if _, err := cfg.Identity(claims(t, js)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := (Config{}).Identity(claims(t, staffPassport)); !errors.Is(err, ErrPassportsNotAccepted) {
+		t.Errorf("no issuer configured: %v", err)
+	}
+}
