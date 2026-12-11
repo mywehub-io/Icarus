@@ -41,8 +41,9 @@ const (
 	// Cerberus issues it at the internal gateway from the runner's certificate.
 	TypeRun Type = "run"
 	// TypeStaff names a WeHub staff member acting as staff: a person and no organisation. Cerberus
-	// issues it at the admin gateway, only to a person who holds a role at the cluster scope, and
-	// counts only those roles for it, in whichever organisation a request names.
+	// issues it at the admin gateway, only to a person who holds a staff role at the cluster scope,
+	// and counts only the person's cluster-scope roles for it, in whichever organisation a request
+	// names.
 	TypeStaff Type = "staff"
 )
 

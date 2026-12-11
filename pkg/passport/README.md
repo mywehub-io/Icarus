@@ -77,10 +77,10 @@ certificate and the deployment (a workflow published to that Runner) it names. `
 resources and nothing else.
 
 A staff passport is a WeHub staff member's, issued by Cerberus at the admin gateway
-(`api.admin.<domain>`) to a person who holds a role at the cluster scope. It names the person and no
-organisation; `svc` is the admin gateway. `AppOnly` is always false: Cerberus refuses service accounts
-there. Only the person's cluster-scope roles count for it, in whichever organisation a request names;
-the person's own memberships do not.
+(`api.admin.<domain>`) to a person who holds a staff role at the cluster scope. It names the person
+and no organisation; `svc` is the admin gateway. `AppOnly` is always false: Cerberus refuses service
+accounts there. Only the person's cluster-scope roles count for it, in whichever organisation a
+request names; the person's own memberships do not.
 
 For an Entra token, `UserID` is `oid`. `Email` is the first of `email`, `preferred_username` and
 `unique_name` that contains `@` and isn't a guest UPN (`#EXT#`). `AppOnly` is true when `idtyp` is

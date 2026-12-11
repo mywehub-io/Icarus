@@ -16,8 +16,8 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 ### Added: staff passports
 
 - `public:` `pkg/passport` reads staff passports (`TypeStaff`, `ptype` `staff`), which Cerberus
-  issues at the admin gateway to a person who holds a role at the cluster scope: `uid` must be a
-  UUID, `svc` is required, `actor` must be `person`, and `org` is refused. `AppOnly` is false.
+  issues at the admin gateway to a person who holds a staff role at the cluster scope: `uid` must
+  be a UUID, `svc` is required, `actor` must be `person`, and `org` is refused. `AppOnly` is false.
   `Organization` returns the header for a staff passport, as for a maintenance passport, and
   Cerberus counts only the person's cluster-scope roles in that organisation. Before this a service
   refused a staff passport as malformed.
