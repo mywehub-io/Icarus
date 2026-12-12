@@ -12,7 +12,7 @@ const MaxUnitCachedBlobBytes = DefaultReadAheadBytes
 
 // UnitCache holds the bytes of small blobs one unit has already read, keyed by URL, so a second
 // read of the same blob in that unit costs no GET. The resolver reads a unit's upstream archives
-// once for its input and again for its embedded nodes (prior unit outputs); with the cache the
+// once for its input and again for its inline nodes (prior unit outputs); with the cache the
 // second read is served from memory.
 //
 // A cache lives exactly as long as the unit's context. A result archive is written once by the

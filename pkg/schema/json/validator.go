@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"sync"
 
 	"github.com/wehubfusion/Icarus/pkg/fileref"
@@ -220,9 +221,10 @@ func (v *Validator) validateValueIntoState(value interface{}, prop *Property, pa
 				}
 			}
 		default:
-			if ref, ok := fileref.Parse(value); ok {
-				// A byte value is a file reference: its length is the file's size, not a decoded string.
-				for _, e := range v.validateByteLength(ref.Size, prop.Validation, path) {
+			if size, ok := byteValueSize(value); ok {
+				// A byte value is a file reference, or a {files:[...]} list of them (what a BYTE mapping
+				// delivers for several files): its length is the size, not a decoded string.
+				for _, e := range v.validateByteLength(size, prop.Validation, path) {
 					if state.add(e) {
 						return
 					}
@@ -295,12 +297,25 @@ func (v *Validator) validateArrayIntoState(arr []interface{}, prop *Property, pa
 	}
 }
 
+// sortedPropertyNames is the order an object's fields are validated in: by name, so the same input
+// gives the same errors in the same order on every run, and stop-on-first-error always stops at the
+// same field (a map's own order changes from run to run).
+func sortedPropertyNames(props map[string]*Property) []string {
+	names := make([]string, 0, len(props))
+	for name := range props {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // validateObjectIntoState validates object properties, appending to state; stops when state is full.
 func (v *Validator) validateObjectIntoState(obj map[string]interface{}, prop *Property, path string, state *validationState) {
 	if prop.Properties == nil {
 		return
 	}
-	for propName, propDef := range prop.Properties {
+	for _, propName := range sortedPropertyNames(prop.Properties) {
+		propDef := prop.Properties[propName]
 		if state.shouldStop() {
 			return
 		}
@@ -420,9 +435,9 @@ func (v *Validator) validateValue(value interface{}, prop *Property, path string
 		case []byte:
 			errors = append(errors, v.validateByte(string(val), prop.Validation, path)...)
 		default:
-			if ref, ok := fileref.Parse(value); ok {
-				// A byte value is a file reference: its length is the file's size, not a decoded string.
-				errors = append(errors, v.validateByteLength(ref.Size, prop.Validation, path)...)
+			if size, ok := byteValueSize(value); ok {
+				// A byte value is a file reference or a files list: its length is the size.
+				errors = append(errors, v.validateByteLength(size, prop.Validation, path)...)
 			} else {
 				errors = append(errors, contracts.ValidationError{
 					Path:    path,
@@ -726,7 +741,8 @@ func (v *Validator) validateObject(obj map[string]interface{}, prop *Property, p
 		return errors
 	}
 
-	for propName, propDef := range prop.Properties {
+	for _, propName := range sortedPropertyNames(prop.Properties) {
+		propDef := prop.Properties[propName]
 		value, exists := obj[propName]
 		propPath := fmt.Sprintf("%s.%s", path, propName)
 
@@ -745,4 +761,20 @@ func (v *Validator) validateObject(obj map[string]interface{}, prop *Property, p
 	}
 
 	return errors
+}
+
+// byteValueSize returns the size a non-string BYTE value stands for: a file reference's size, or the
+// total of a {files:[...]} list's sizes. ok is false for anything else.
+func byteValueSize(value interface{}) (int64, bool) {
+	if ref, ok := fileref.Parse(value); ok {
+		return ref.Size, true
+	}
+	if refs, _, ok := fileref.ParseFilesList(value); ok {
+		var total int64
+		for _, r := range refs {
+			total += r.Size
+		}
+		return total, true
+	}
+	return 0, false
 }

@@ -208,7 +208,7 @@ func TestClientOptionsEndToEnd(t *testing.T) {
 	})
 	// What NewInternalError sent before this module, from a plugin that failed on a message.
 	hub.CaptureMessage(fmt.Sprintf("Message: %s\nCode: %s\nError: %v",
-		"embedded node processing failed: TypeError: no ward for "+hl7, "PROCESSING_ERROR", errors.New(hl7)))
+		"inline node processing failed: TypeError: no ward for "+hl7, "PROCESSING_ERROR", errors.New(hl7)))
 	hub.CaptureException(fmt.Errorf("parse failed on %q: %w", hl7, errors.New("bad segment")))
 	hub.CaptureMessage("could not route " + hl7)
 

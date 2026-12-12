@@ -1,7 +1,7 @@
 // Package filestore opens and writes the files byte values live in, as streams.
 //
 // A Store is bound to one run. It opens a fileref.FileRef only when its path is under that run's
-// prefix (decisions D11), reads it with ranged GETs so no file is held whole, and writes a new file
+// prefix, reads it with ranged GETs so no file is held whole, and writes a new file
 // with a streamed upload whose content type is the caller's, never the ".json" default.
 package filestore
 
@@ -36,7 +36,7 @@ type BackendCopier interface {
 	CopyFromURL(ctx context.Context, blobPath, sourceURL, contentType string, size int64, timeout time.Duration, metadata map[string]string) (string, error)
 }
 
-// Copier is implemented by a Store whose backend is a BackendCopier (raw payloads D14).
+// Copier is implemented by a Store whose backend is a BackendCopier.
 type Copier interface {
 	// CopyFromURL copies sourceURL, whose length is size (-1 when unknown), into a new file at path,
 	// which must be under the run's prefix. contentType and fileName describe the new file.
@@ -49,7 +49,7 @@ type Store interface {
 	// Open streams the file. The caller must Close the reader.
 	Open(ctx context.Context, ref fileref.FileRef) (io.ReadCloser, error)
 	// OpenToDisk copies the file to a new temp file under dir and returns its path. The caller
-	// removes it. For formats that need random access (decisions D6).
+	// removes it. For formats that need random access.
 	OpenToDisk(ctx context.Context, ref fileref.FileRef, dir string) (string, error)
 	// Create starts a streamed upload to path, which must be under the run's prefix.
 	Create(ctx context.Context, path, contentType, fileName string) (Writer, error)
@@ -283,7 +283,7 @@ func (w *writer) Abort() error {
 type ctxKey struct{}
 
 // WithStore returns ctx carrying store, for code that runs below an API it cannot change (the
-// embedded runtime receives the parent unit's context).
+// inline runtime receives the parent unit's context).
 func WithStore(ctx context.Context, store Store) context.Context {
 	return context.WithValue(ctx, ctxKey{}, store)
 }

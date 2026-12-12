@@ -190,9 +190,9 @@ func SanitizePart(part, fallback string) string {
 	return part
 }
 
-// PathOptions selects which of the D2 layouts PathFor builds.
+// PathOptions selects which of the blob path layouts PathFor builds.
 type PathOptions struct {
-	// ParentNodeID, when set, makes this an embedded node's file:
+	// ParentNodeID, when set, makes this an inline node's file:
 	// results/{wf}/{run}/{parentNodeId}/{nodeId}/{port}[/{index}].{ext}
 	ParentNodeID string
 	// Index, when non-nil, makes this an iterated item's file: .../{port}/{index}.{ext}
@@ -204,7 +204,7 @@ type PathOptions struct {
 	Ext string
 }
 
-// PathFor builds a file's blob path under the run's prefix, following decisions D2.
+// PathFor builds a file's blob path under the run's prefix, following Olympus/docs/services/elysium/data-model.md.
 func PathFor(workflowID, runID, nodeID, port string, opts PathOptions) string {
 	var b strings.Builder
 	b.WriteString(RunPrefix(workflowID, runID))
@@ -242,7 +242,7 @@ func DefaultFileName(port, ext string) string {
 	return SanitizePart(strings.TrimPrefix(port, "/"), "payload") + "." + strings.TrimPrefix(ext, ".")
 }
 
-// DocumentPath is where a node's monitoring document lives (decisions D9):
+// DocumentPath is where a node's monitoring document lives:
 // results/{wf}/{run}/{nodeId}.{direction}.json, beside the node's folder so it never collides with
 // a port of the node. direction is "input" or "output".
 func DocumentPath(workflowID, runID, nodeID, direction string) string {
