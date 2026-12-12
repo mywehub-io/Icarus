@@ -59,6 +59,12 @@ reads it again as Epistates renews it, and returns a `*tls.Config` for gRPC, HTT
 WebSocket. Behind a switch that is off by default; when on, it fails closed. See
 [pkg/svid/README.md](pkg/svid/README.md).
 
+## Interface registry
+
+`cmd/wehub-registry` checks the interface registry in the protos repository: `lint` reads a
+descriptor set that buf builds and reports what the registry's rules don't allow, alone or against
+a PR's target. Its package is `pkg/registry`. See [pkg/registry/README.md](pkg/registry/README.md).
+
 ## Quick Start
 
 ### 1. Connect to NATS

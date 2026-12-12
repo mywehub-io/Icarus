@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+// The registry's own package. Every interface version sets the (interface) option once, in its own
+// package, and every component is a value of the Component enum with the (component) option. Each
+// key in those options is a field that carries the (meta) option, which says what the key records
+// and how it may change once its entry has merged. Each vocabulary is an enum nested in a wrapper
+// message that carries the (vocabulary) option.
+//
+// This file holds the two meta options. wehub-registry lint reads them from the descriptors, so a
+// new key or change class needs no tool release.
+package wehub.registry.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// The (meta) option on every key.
+message Meta {
+  // The plan concept the key records.
+  string concept = 1;
+
+  // What the key's absence means, or "required".
+  string absent = 2;
+
+  // How the key may change once its entry has merged.
+  Change.Value change = 3;
+
+  // 4 is kept for `requires`, the larger plan's must-understand marker, which comes with its
+  // follow-up.
+}
+
+// How a key may change once its entry has merged. wehub-registry lint compares each merged entry
+// with the base commit's and reports a change its keys don't allow.
+message Change {
+  option (vocabulary) = {
+    tier: BUILD
+    unknown: "refused"
+  };
+
+  enum Value {
+    UNSPECIFIED = 0;
+    // Never changes.
+    FROZEN = 1;
+    // Only gains values: none is removed or changed.
+    ADD_ONLY = 2;
+    // May lose a value only once nothing in any window uses it.
+    NARROWING = 3;
+    // May change freely.
+    FREE = 4;
+    // A class this tool doesn't know.
+    RELAXED = 5;
+  }
+}
+
+// The (vocabulary) option on each vocabulary's wrapper message.
+message VocabularySpec {
+  // Who reads the vocabulary's values.
+  Tier.Value tier = 1;
+
+  // How a reader treats a value it doesn't know.
+  string unknown = 2;
+}
+
+// Who reads a vocabulary's values.
+message Tier {
+  option (vocabulary) = {
+    tier: BUILD
+    unknown: "refused"
+  };
+
+  enum Value {
+    UNSPECIFIED = 0;
+    // Only the registry tools and generated code read it.
+    BUILD = 1;
+    // A running reader receives it.
+    RUNTIME = 2;
+    // Its values are definitions, such as components: adding one needs no tool release.
+    DATA = 3;
+  }
+}
+
+extend google.protobuf.FieldOptions {
+  Meta meta = 51003;
+}
+
+extend google.protobuf.MessageOptions {
+  VocabularySpec vocabulary = 51004;
+}

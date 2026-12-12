@@ -13,6 +13,20 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: interface registry lint
+
+- `internal:` A new command, `cmd/wehub-registry`, and its package, `pkg/registry`.
+  `wehub-registry lint --head <set> [--base <set>]` reads the interface registry (the custom
+  options in protos `interfaces/wehub/registry/v1`) from binary FileDescriptorSets that buf builds,
+  and reports in buf's text or JSON form: interface packages and legacy packages the registry
+  doesn't know, options outside their ID's file, required keys, parties, features, supersedes,
+  legacy aliases, moves that don't keep their legacy services' wire, and components. Given a base,
+  it also reports merged entries whose keys changed in a way their `(meta)` option doesn't allow,
+  deleted interfaces and components, and RPCs added to a legacy service that has moved. It exits
+  100 when it reports findings.
+- `internal:` `pkg/registry` reads every key, component and vocabulary from the set, so a new one
+  needs no release. It links the well-known types, so a set built with `--exclude-imports` loads.
+
 ### Added: staff passports
 
 - `public:` `pkg/passport` reads staff passports (`TypeStaff`, `ptype` `staff`), which Cerberus

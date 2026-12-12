@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+// A package with no option.
+package wehub.fulfilment.labels.v1;
+
+message Label {
+  string id = 1;
+}

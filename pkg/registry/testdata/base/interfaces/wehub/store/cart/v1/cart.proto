@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+// A move: shop.CartService, wire for wire, under buf's standard type names.
+package wehub.store.cart.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: SHOP
+  style: REQUEST_REPLY
+  parties: [CHECKOUT]
+  moved_from: ["shop.CartService"]
+};
+
+service CartService {
+  rpc GetCart(GetCartRequest) returns (Cart) {
+    option (google.api.http) = {get: "/v1/carts/{id}"};
+  }
+
+  rpc AddItem(AddItemRequest) returns (Cart) {
+    option (google.api.http) = {
+      post: "/v1/carts/{cart_id}/items"
+      body: "*"
+    };
+  }
+
+  rpc ListCarts(ListCartsRequest) returns (ListCartsResponse);
+
+  rpc WatchCart(WatchCartRequest) returns (stream Cart);
+}
+
+enum CartStatus {
+  OPEN = 0;
+  CLOSED = 1;
+}
+
+message Item {
+  string sku = 1;
+  int32 qty = 2;
+}
+
+message Cart {
+  string id = 1;
+  repeated Item items = 2;
+  CartStatus status = 3;
+  map<string, string> labels = 4;
+  oneof payment {
+    string card = 5;
+    string voucher = 6;
+  }
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+message GetCartRequest {
+  string id = 1;
+}
+
+message AddItemRequest {
+  string cart_id = 1;
+  Item item = 2;
+}
+
+message ListCartsRequest {
+  int32 page_size = 1;
+}
+
+message ListCartsResponse {
+  repeated Cart carts = 1;
+}
+
+message WatchCartRequest {
+  string id = 1;
+}

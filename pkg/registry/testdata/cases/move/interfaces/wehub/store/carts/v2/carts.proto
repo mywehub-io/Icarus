@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+// A second move of a service that has moved, and a move of a service that doesn't exist.
+package wehub.store.carts.v2;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: SHOP
+  style: REQUEST_REPLY
+  moved_from: [
+    "shop.CartService",
+    "shop.NoSuchService"
+  ]
+};

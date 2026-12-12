@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+// The file that interface packages import for the (interface) option.
+package wehub.registry.v1;
+
+import "google/protobuf/descriptor.proto";
+import "wehub/registry/v1/interface.proto";
+
+extend google.protobuf.FileOptions {
+  InterfaceSpec interface = 51001;
+}

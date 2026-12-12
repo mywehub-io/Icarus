@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+// A new major for shop.OrderService: not a move, so its wire is its own.
+package wehub.store.orders.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: SHOP
+  style: REQUEST_REPLY
+  parties: [CHECKOUT]
+  supersedes: ["legacy.shop.v1/OrderService"]
+};
+
+service OrderService {
+  rpc PlaceOrder(PlaceOrderRequest) returns (PlaceOrderResponse);
+}
+
+message PlaceOrderRequest {
+  repeated string cart_ids = 1;
+}
+
+message PlaceOrderResponse {
+  string order_id = 1;
+}

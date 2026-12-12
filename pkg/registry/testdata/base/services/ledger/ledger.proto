@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+// A versioned legacy package that only defines messages, as audit.v1 does.
+package ledger.v1;
+
+message Entry {
+  string id = 1;
+  int64 amount = 2;
+}

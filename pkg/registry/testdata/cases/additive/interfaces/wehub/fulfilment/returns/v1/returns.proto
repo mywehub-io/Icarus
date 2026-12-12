@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package wehub.fulfilment.returns.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: RETURNS_DESK
+  style: WORK_QUEUE
+  parties: [SHOP]
+};

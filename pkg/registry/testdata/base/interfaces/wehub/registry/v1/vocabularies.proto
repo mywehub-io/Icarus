@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+// The registry's vocabularies. Each is an enum nested in a wrapper message named after it, so two
+// vocabularies can share a word, and options read `style: REQUEST_REPLY`.
+package wehub.registry.v1;
+
+import "wehub/registry/v1/meta.proto";
+
+// The interaction style, which fixes what each side does. A component's lock records its verbs:
+// serves, calls, emits and reads. What it provides is what it serves or reads, and what it needs is
+// what it calls or emits.
+message Style {
+  option (vocabulary) = {
+    tier: BUILD
+    unknown: "refused"
+  };
+
+  enum Value {
+    UNSPECIFIED = 0;
+    // A call and its answer, over gRPC, HTTP or NATS request-reply: the owner serves, the parties
+    // call.
+    REQUEST_REPLY = 1;
+    // Messages that are each handled once: the parties emit, the owner reads.
+    WORK_QUEUE = 2;
+    // Messages that every reader receives: the owner emits, the parties read.
+    BROADCAST_STREAM = 3;
+    // A stream with one reader: the parties emit, the owner reads.
+    SINGLE_READER_STREAM = 4;
+    // State kept under keys: the owner writes it (emits), the parties read it.
+    KV_STATE = 5;
+    // A stored document or file: the owner writes it (emits), the parties read it.
+    STORED_ARTIFACT = 6;
+    // A long-lived connection: the owner serves, the parties call.
+    SOCKET = 7;
+    // A custom resource: the parties apply it (emit), and the owner, which ships its definition,
+    // reconciles it (reads).
+    OBJECT = 8;
+  }
+}
+
+// How a reader treats a feature it doesn't know.
+message FeatureKind {
+  option (vocabulary) = {
+    tier: BUILD
+    unknown: "refused"
+  };
+
+  enum Value {
+    UNSPECIFIED = 0;
+    // A reader that doesn't know the feature may ignore it.
+    IGNORABLE = 1;
+    // A reader that doesn't know the feature refuses what carries it.
+    MUST_UNDERSTAND = 2;
+    // Must-understand, and it restricts access.
+    SECURITY = 3;
+  }
+}
+
+// Whether the gates check a component's lock.
+message Gate {
+  option (vocabulary) = {
+    tier: BUILD
+    unknown: "refused"
+  };
+
+  enum Value {
+    UNSPECIFIED = 0;
+    // The gates check the component's lock. Without a lock they can parse, the component is
+    // unknown, and counts as needing every interface it is a party to.
+    GATED = 1;
+    // The component declares nothing, and the release board lists it as coverage still to do.
+    EXEMPT = 2;
+  }
+}

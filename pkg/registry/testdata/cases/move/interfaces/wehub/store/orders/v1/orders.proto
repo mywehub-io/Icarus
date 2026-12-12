@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+// A move whose owner isn't its legacy service's server.
+package wehub.store.orders.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: BILLING
+  style: REQUEST_REPLY
+  parties: [CHECKOUT]
+  moved_from: ["shop.OrderService"]
+};
+
+service OrderService {
+  rpc PlaceOrder(PlaceOrderRequest) returns (PlaceOrderResponse);
+}
+
+enum OrderStatus {
+  OPEN = 0;
+  CLOSED = 1;
+}
+
+message PlaceOrderRequest {
+  string cart_id = 1;
+}
+
+message PlaceOrderResponse {
+  string id = 1;
+  OrderStatus status = 2;
+}
