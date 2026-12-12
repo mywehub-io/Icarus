@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+// The registry's components.proto, with a handful of components.
+package wehub.registry.v1;
+
+import "google/protobuf/descriptor.proto";
+import "wehub/registry/v1/meta.proto";
+import "wehub/registry/v1/vocabularies.proto";
+
+message ComponentSpec {
+  Gate.Value gate = 3 [(meta) = {
+    concept: "whether the gates check the component's lock (coverage)"
+    absent: "required"
+    change: FREE
+  }];
+
+  string reason = 4 [(meta) = {
+    concept: "why the component is exempt"
+    absent: "required for an exempt component; a gated one has none"
+    change: FREE
+  }];
+}
+
+extend google.protobuf.EnumValueOptions {
+  ComponentSpec component = 51002;
+}
+
+message Component {
+  option (vocabulary) = {
+    tier: DATA
+    unknown: "refused"
+  };
+
+  enum Value {
+    UNSPECIFIED = 0;
+    BILLING = 1 [(component) = {gate: GATED}];
+    CHECKOUT = 2 [(component) = {gate: GATED}];
+    SHOP = 3 [(component) = {gate: GATED}];
+    KIOSK = 4 [(component) = {gate: GATED}];
+    WAREHOUSE = 7 [(component) = {gate: GATED}];
+  }
+}

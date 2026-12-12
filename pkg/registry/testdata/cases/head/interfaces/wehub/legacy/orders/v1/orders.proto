@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package wehub.legacy.orders.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: SHOP
+  style: REQUEST_REPLY
+};

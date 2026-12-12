@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package wehub.fulfilment.depot.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: WAREHOUSE
+  style: OBJECT
+  package: "shop"
+};

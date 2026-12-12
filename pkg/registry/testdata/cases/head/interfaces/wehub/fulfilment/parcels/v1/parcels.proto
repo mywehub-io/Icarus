@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package wehub.fulfilment.parcels.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: WAREHOUSE
+  style: BROADCAST_STREAM
+  parties: [SHOP]
+  features: [
+    {
+      name: "Tracking-Code"
+      kind: IGNORABLE
+    },
+    {
+      name: "eta"
+      kind: IGNORABLE
+    },
+    {
+      name: "eta"
+      kind: SECURITY
+    },
+    {name: "weight"}
+  ]
+};

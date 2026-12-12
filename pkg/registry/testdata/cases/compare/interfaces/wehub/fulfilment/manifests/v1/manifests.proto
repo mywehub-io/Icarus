@@ -1,0 +1,7 @@
+syntax = "proto3";
+
+package wehub.fulfilment.manifests.v1;
+
+message Manifest {
+  string id = 1;
+}

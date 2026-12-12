@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package wehub.legacy.ledger.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: BILLING
+  style: SINGLE_READER_STREAM
+  package: "ledger.v1"
+  parties: [SHOP]
+};

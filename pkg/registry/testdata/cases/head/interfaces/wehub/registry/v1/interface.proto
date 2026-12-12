@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package wehub.registry.v1;
+
+import "wehub/registry/v1/components.proto";
+import "wehub/registry/v1/meta.proto";
+import "wehub/registry/v1/vocabularies.proto";
+
+// The (interface) option, which each interface version's package sets once, in the file named after
+// the package's last name segment. The package is the ID: wehub.run.node_events.v1 is
+// run.node_events.v1, in wehub/run/node_events/v1/. Neither the ID nor the format is written.
+//
+// The field numbers follow the larger plan's keys. Those this stage doesn't use are kept for it:
+// 2 class, 5 external_parties, 7 permanent, 8 schema, 9 schema_version and 11 bindings.
+message InterfaceSpec {
+  Component.Value owner = 1 [(meta) = {
+    concept: "the owner: the one component at the interface's single end"
+    absent: "required"
+    change: FROZEN
+  }];
+
+  Style.Value style = 3 [(meta) = {
+    concept: "the interaction style, which fixes each side's verb"
+    absent: "required"
+    change: FROZEN
+  }];
+
+  repeated Component.Value parties = 4 [(meta) = {
+    absent: "the owner alone"
+    change: ADD_ONLY
+  }];
+
+  // Each entry is an interface ID, or for a legacy alias `<id>/<Service>`, which names one of its
+  // services.
+  repeated string supersedes = 6 [(meta) = {
+    concept: "what this version replaces"
+    absent: "the previous major of the same name, if there is one"
+    change: FROZEN
+  }];
+
+  repeated Feature features = 10 [(meta) = {
+    concept: "its features"
+    absent: "none"
+    change: RELAXED
+  }];
+
+  // Set only in the reserved group `legacy`, where each package is an alias for a legacy package
+  // in services/, such as "apollo" for legacy.apollo.v1. An alias's operations are
+  // `<Service>.<Method>`.
+  string package = 12 [(meta) = {
+    concept: "the legacy package an alias stands for"
+    absent: "not an alias"
+    change: FROZEN
+  }];
+
+  // The legacy services this package carries, as `<package>.<Service>`. A move keeps their wire:
+  // field numbers, types and names, enum values, RPC names and HTTP annotations.
+  repeated string moved_from = 13 [(meta) = {
+    concept: "a move: the legacy services this version carries, wire for wire"
+    absent: "not a move"
+    change: FROZEN
+  }];
+}
+
+// A feature of an interface version.
+message Feature {
+  string name = 1 [(meta) = {
+    concept: "the feature's name, in the ID segment grammar"
+    absent: "required"
+    change: FROZEN
+  }];
+
+  FeatureKind.Value kind = 2 [(meta) = {
+    concept: "how a reader treats the feature when it doesn't know it"
+    absent: "required"
+    change: FROZEN
+  }];
+}

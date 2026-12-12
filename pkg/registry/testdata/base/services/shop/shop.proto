@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+// A legacy package, as in protos services/: unversioned, and one server's whole API. CartService
+// has moved to store.cart.v1.
+package shop;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+service CartService {
+  option deprecated = true;
+
+  rpc GetCart(GetCartRequest) returns (Cart) {
+    option (google.api.http) = {get: "/v1/carts/{id}"};
+  }
+
+  rpc AddItem(AddItemRequest) returns (Cart) {
+    option (google.api.http) = {
+      post: "/v1/carts/{cart_id}/items"
+      body: "*"
+    };
+  }
+
+  rpc ListCarts(ListCartsRequest) returns (ListCartsResponse);
+
+  rpc WatchCart(GetCartRequest) returns (stream Cart);
+}
+
+service OrderService {
+  rpc PlaceOrder(PlaceOrderRequest) returns (Order);
+}
+
+enum Status {
+  OPEN = 0;
+  CLOSED = 1;
+}
+
+message Item {
+  string sku = 1;
+  int32 qty = 2;
+}
+
+message Cart {
+  string id = 1;
+  repeated Item items = 2;
+  Status status = 3;
+  map<string, string> labels = 4;
+  oneof payment {
+    string card = 5;
+    string voucher = 6;
+  }
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+message GetCartRequest {
+  string id = 1;
+}
+
+message AddItemRequest {
+  string cart_id = 1;
+  Item item = 2;
+}
+
+message ListCartsRequest {
+  int32 page_size = 1;
+}
+
+message ListCartsResponse {
+  repeated Cart carts = 1;
+}
+
+message PlaceOrderRequest {
+  string cart_id = 1;
+}
+
+message Order {
+  string id = 1;
+  Status status = 2;
+}

@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+// A declared exchange: the package holds only its option.
+package wehub.fulfilment.shipments.v1;
+
+import "wehub/registry/v1/options.proto";
+
+option (wehub.registry.v1.interface) = {
+  owner: WAREHOUSE
+  style: WORK_QUEUE
+  parties: [
+    CHECKOUT,
+    SHOP
+  ]
+  features: [
+    {
+      name: "eta"
+      kind: IGNORABLE
+    },
+    {
+      name: "tracking"
+      kind: IGNORABLE
+    }
+  ]
+};
