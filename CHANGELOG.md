@@ -11,6 +11,17 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 - `` `internal:` `` — infrastructure or implementation detail: dependency bumps,
   internal telemetry, private type additions. Omit from external release notes.
 
+## [Unreleased]
+
+### Added: Postgres logins with an Entra token
+
+- `public:` `pgentra` (new): `New` returns a `TokenSource` for a pod's AKS workload identity, and
+  `Token` returns the Microsoft Entra access token a service sends as its password to Azure Database
+  for PostgreSQL. A pgx pool calls it in `BeforeConnect`. The client ID and tenant ID are explicit,
+  so a service account already annotated with another identity can use a second one for Postgres.
+  `FromCredential` wraps any other credential.
+- `internal:` `azidentity` v1.13.1 is a direct dependency; `azcore` moves to v1.20.0.
+
 ## [0.47.0] — 2026-12-11
 
 ### Changed: messages say "inline node"

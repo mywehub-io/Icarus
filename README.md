@@ -35,6 +35,7 @@ use stays here, as `pkg/execspec/flatoutput`.
 | `pkg/errors` | The error types every service classifies failures with |
 | `pkg/jobs`, `platform/...` | Iris jobs and audit events |
 | `pkg/sentryscrub` | The Sentry hook that keeps message content out of events |
+| `pkg/pgentra` | Entra access tokens a workload uses as its Postgres password |
 
 ## Installation
 
@@ -69,6 +70,12 @@ gateway. It reads the certificate Proxenos keeps in the Runner's vault (or a fil
 reads it again as Epistates renews it, and returns a `*tls.Config` for gRPC, HTTP and NATS over
 WebSocket. Behind a switch that is off by default; when on, it fails closed. See
 [pkg/svid/README.md](pkg/svid/README.md).
+
+## Postgres logins without a password
+
+`pkg/pgentra` gets the Microsoft Entra access token a service sends as its password to Azure
+Database for PostgreSQL, from its AKS workload identity. A pgx pool calls it in `BeforeConnect`, so
+every new connection carries a current token. See [pkg/pgentra/README.md](pkg/pgentra/README.md).
 
 ## Schema Engine (JSON / CSV / HL7)
 
