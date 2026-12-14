@@ -51,7 +51,7 @@ func readSASURL(t *testing.T, client *storage.AzureBlobClient, containerName, bl
 
 // CopyFromURL copies a blob server-side: a nested key, a synchronous copy and an asynchronous
 // one (size unknown), the caller's content type on the result, and a source the service cannot
-// read reported as not started so a caller streams instead (raw payloads D14).
+// read reported as not started so a caller streams instead.
 func TestAzuriteCopyFromURL(t *testing.T) {
 	client, container_ := newAzuriteClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -68,7 +68,7 @@ func TestAzuriteCopyFromURL(t *testing.T) {
 	// (CannotVerifyCopySource) while the synchronous copy accepts it; Azure itself accepts both.
 	// So the asynchronous case reads a public blob, which exercises the start and the polling, and
 	// the SAS refusal below is the not-started error a caller answers by streaming. The real
-	// service's behaviour is the UAT check (decisions D14).
+	// service's behaviour is the UAT check.
 	svc, err := azblob.NewClientFromConnectionString(azuriteConnectionString(), nil)
 	if err != nil {
 		t.Fatal(err)

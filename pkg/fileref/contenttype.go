@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Content types of the native formats in decisions D2.
+// Content types of the native file formats.
 const (
 	ContentTypeOctetStream = "application/octet-stream"
 	ContentTypeJSON        = "application/json"

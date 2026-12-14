@@ -1,127 +1,84 @@
 package archive
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
-	"fmt"
-	"io"
 	"sort"
-	"strings"
 )
 
-// Build converts a marshalled StandardUnitOutput document into an archive.
-//
-// Every top-level key becomes one STORED entry named after that key, holding the key's
-// raw JSON value. The document's own bytes for each value are reused rather than
-// re-marshalled, so no number reformatting, key reordering or escaping change can creep
-// in between the two representations.
-//
-// Entries are written in sorted key order. Nothing in the format requires an order, but a
-// deterministic one means the same payload produces the same bytes, which is what lets a
-// differential harness assert byte-identity and makes a diff between two runs meaningful.
-// Stats describes what a build produced. EntryCount is the measurement that decides
-// whether the high-key-count payload shape is real in practice: that shape costs heap on
-// open and makes the archive larger than the document it replaced, and the plan accepts
-// both rather than designing around them, on the basis that this number will say whether
-// a remedy is needed.
-type Stats struct {
-	EntryCount      int
-	ArrayEntryCount int
+// FlatEntry is one flat key of an output document as an archive entry: a port entry when the key
+// names a port (FlatKeyPort), a key entry otherwise.
+type FlatEntry struct {
+	Name   string
+	NodeID string
+	Key    string // the flat key, verbatim
+	Raw    json.RawMessage
+	port   PortEntry
 }
 
-// Build converts a marshalled flat JSON document into an addressable archive, failing if
-// the payload is not a JSON object.
-func Build(doc []byte) ([]byte, Stats, error) {
+// FlatEntries turns flat keys and their raw JSON values into archive entries, sorted by entry name,
+// so a v2 archive holds every key verbatim: a key that names a port is written as that port, any
+// other key as a key entry (KeyEntryName), including one that names no node.
+func FlatEntries(flat map[string]json.RawMessage) ([]FlatEntry, error) {
+	out := make([]FlatEntry, 0, len(flat))
+	for key, raw := range flat {
+		e, err := flatEntry(key, raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func flatEntry(key string, raw json.RawMessage) (FlatEntry, error) {
+	kind := KindOf(raw)
+	if nodeID, port, ok := FlatKeyPort(key); ok {
+		pe, err := portEntry(nodeID, port, kind)
+		if err != nil {
+			return FlatEntry{}, err
+		}
+		return FlatEntry{Name: pe.Name, NodeID: nodeID, Key: key, Raw: raw, port: pe}, nil
+	}
+	nodeID := nodeOfKey(key)
+	ke, err := keyEntry(nodeID, key, kind)
+	if err != nil {
+		return FlatEntry{}, err
+	}
+	return FlatEntry{Name: ke.Name, NodeID: nodeID, Key: key, Raw: raw, port: ke}, nil
+}
+
+// Add writes a FlatEntry with the stream writer: AddPort or AddKey, as the entry is.
+func (w *StreamWriter) Add(e FlatEntry) error {
+	if e.port.Key != "" {
+		return w.AddKey(e.NodeID, e.Key, e.port.Kind, bytes.NewReader(e.Raw))
+	}
+	return w.AddPort(e.NodeID, e.port.Port, e.port.Kind, bytes.NewReader(e.Raw))
+}
+
+// BuildFlat writes a marshalled flat output document ("<nodeId>-/<field>" keys) as a v2 archive in
+// memory: every key verbatim, as a port entry where the key names a port, a key entry otherwise
+// (FlatEntries). The value bytes are the document's own, never re-marshalled, so a number keeps its
+// text. The manifest names no segment or plan: the result is not a segment's boundary archive.
+func BuildFlat(doc []byte) ([]byte, Stats, error) {
 	flat, err := decodeFlat(doc)
 	if err != nil {
 		return nil, Stats{}, err
 	}
-	return buildDocument(flat)
-}
-
-func buildDocument(flat map[string]json.RawMessage) ([]byte, Stats, error) {
+	list, err := FlatEntries(flat)
+	if err != nil {
+		return nil, Stats{}, err
+	}
 	var buf bytes.Buffer
-	stats, err := WriteDocument(&buf, flat)
-	if err != nil {
-		return nil, stats, err
-	}
-	return buf.Bytes(), stats, nil
-}
-
-// WriteDocument writes a document archive to w, one STORED entry per flat key. flat holds
-// values already in JSON form.
-func WriteDocument(w io.Writer, flat map[string]json.RawMessage) (Stats, error) {
-	var stats Stats
-
-	names := make([]string, 0, len(flat))
-	for name := range flat {
-		names = append(names, name)
-	}
-	for _, name := range names {
-		if strings.HasPrefix(name, ReservedPrefix) {
-			// A payload key can never legitimately collide with the reserved prefix, so
-			// this means the input was not a StandardUnitOutput document.
-			return stats, fmt.Errorf("archive: payload key %q uses the reserved %q prefix", name, ReservedPrefix)
+	w := newEntries(&buf, ManifestV2{})
+	for _, e := range list {
+		if err := w.add(e.port, bytes.NewReader(e.Raw)); err != nil {
+			return nil, Stats{}, err
 		}
 	}
-	sort.Strings(names)
-
-	// Resolve stored names before writing anything, because the manifest records the
-	// renames and is written first.
-	stored := make([]string, len(names))
-	manifest := Manifest{Version: FormatVersion}
-	for i, name := range names {
-		entry, renamed := storableName(name, i)
-		stored[i] = entry
-		if renamed {
-			if manifest.Renames == nil {
-				manifest.Renames = map[string]string{}
-			}
-			manifest.Renames[entry] = name
-		}
-		if raw, ok := flat[name]; ok && isJSONArray(raw) {
-			// Array entries are listed by flat key, which is what the fetch planner asks
-			// about; it never sees a stored name.
-			manifest.ArrayEntries = append(manifest.ArrayEntries, name)
-		}
+	if err := w.finish(); err != nil {
+		return nil, Stats{}, err
 	}
-
-	zw := zip.NewWriter(w)
-
-	// The manifest is written first so a reader that wants it does not have to reach past
-	// a large payload entry to get there.
-	manifestBytes, err := json.Marshal(manifest)
-	if err != nil {
-		return stats, fmt.Errorf("archive: marshal manifest: %w", err)
-	}
-	if err := writeEntry(zw, ManifestName, manifestBytes); err != nil {
-		return stats, err
-	}
-
-	for i, name := range names {
-		if err := writeEntry(zw, stored[i], flat[name]); err != nil {
-			return stats, err
-		}
-	}
-
-	if err := zw.Close(); err != nil {
-		return stats, fmt.Errorf("archive: finalise: %w", err)
-	}
-	stats.EntryCount = len(names)
-	stats.ArrayEntryCount = len(manifest.ArrayEntries)
-	return stats, nil
-}
-
-// writeEntry appends one uncompressed entry. Method Store is not optional: it is what
-// makes an entry's bytes a contiguous, seekable range of the blob.
-func writeEntry(zw *zip.Writer, name string, body []byte) error {
-	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
-	if err != nil {
-		return fmt.Errorf("archive: create entry %q: %w", name, err)
-	}
-	if _, err := w.Write(body); err != nil {
-		return fmt.Errorf("archive: write entry %q: %w", name, err)
-	}
-	return nil
+	return buf.Bytes(), Stats{EntryCount: len(list)}, nil
 }

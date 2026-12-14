@@ -11,7 +11,141 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 - `` `internal:` `` — infrastructure or implementation detail: dependency bumps,
   internal telemetry, private type additions. Omit from external release notes.
 
-## [Unreleased]
+## [0.47.0] — 2026-12-11
+
+### Changed: messages say "inline node"
+
+- `public:` `Message.ValidateEmbeddedNodes` words its errors "inline node ..." (for example
+  `inline node <id> missing PluginType`), the platform's one term for a node that runs in its segment's
+  process. The type `EmbeddedNode`, the field `Message.EmbeddedNodes`, its JSON name `embeddedNodes` and
+  the helper methods keep their names: runners on older images read them.
+
+### Fixed: a flat key's array index is bounded
+
+- `public:` `flatoutput.ExtractNodeData`: an array index above `MaxArrayIndex` (ten million), or with
+  more digits than an int holds, is skipped like any other malformed index. Before, the reader
+  allocated an array up to the index, and a 20-digit index panicked (`makeslice: len out of range`).
+  The node's other keys are read as before.
+
+## [0.46.0] — 2026-12-10
+
+### Removed: the flat-output event reader
+
+- `public:` **Breaking.** `flatoutput.EventFired`, `flatoutput.EventValue` and `flatoutput.IsBranchPort`
+  are removed. No dispatcher reads an event port from a flat output any more: a segment's status rows
+  carry its typed event values (`segment.NodeStatusRow.Events`). `flatoutput.ExtractNodeData` and
+  `PriorOutputsFromFlat` stay.
+
+### Removed: archive v1; archive v2 holds every flat key
+
+- `public:` `archive`: archive v1 is no longer written or read. `Build`, `WriteDocument`, `Manifest`,
+  `FormatVersion`, `Reference`, `MaxReferenceHops`, `ReservedPrefix`, `Reader.IsArray` and
+  `Reader.Version` are removed; `Reader.ManifestV2` returns the manifest alone. `NewReader` refuses an
+  archive v1 (a version 1 manifest, or none) with `ErrV1`.
+- `public:` `archive`: a v2 key entry, `k/<nodeId>/<hash>`, holds a flat key no port path names (a value
+  written per iteration, a node's whole value as one key, a field name the path text cannot write back),
+  the key verbatim in its manifest entry (`PortEntry.Key`). The reader serves it under its key.
+  `KeyEntryName`, `FlatKeyPort`, `KindOf`, `FlatEntries`, `StreamWriter.AddKey` and `StreamWriter.Add`
+  are new; `BuildFlat` writes a whole flat document as archive v2 in memory.
+
+### Fixed: a taken condition branch fires whatever it carries
+
+- `public:` `flatoutput.EventFired`: a condition branch port (`/true`, `/false`) fires when the branch
+  carries any value but null, so a true branch carrying `""`, `false`, `0` or `{}` is fired. Other ports
+  keep the rule "absent, null, false and the empty string are not fired".
+- `public:` `flatoutput.EventValue` (new) returns the value read at an event port and whether it
+  fired; `flatoutput.IsBranchPort` (new) names the two branch ports.
+
+### Fixed: a flat path over 1,000 characters is no longer dropped
+
+- `public:` `flatoutput.ExtractNodeData` and `PriorOutputsFromFlat` keep a field whose flat path is over
+  1,000 characters; before, `setValueWithIndices` returned without writing it.
+
+### Fixed: a BYTE field accepts a files list
+
+`pkg/schema/json`: a BYTE value may be a `{files:[...]}` list of file references, the form a BYTE
+mapping delivers for several files (Olympus `elysium/internal/plugins/shared/files.go`, `TrustedFiles`);
+its length is the files' total size. Before, only a single file reference passed, so a schema with a BYTE
+field fed by an SFTP or Blob download of several files refused the run with TYPE_MISMATCH. It had stayed
+hidden behind ANY, which Olympus stops offering (Olympus `docs/operations/any-type-migration.md`).
+
+### Added: the plan v3 contract packages and message fields
+
+- `public:` New packages under `pkg/execspec` (Olympus `docs/architecture/shared-contracts.md`, "Plan v3 contract"), the
+  shapes Zeus and Elysium share for plan v3:
+  - `plan`: `SegmentPlan`, `Segment`, `BoundaryRead`, `BoundaryOutput`, `Node`, `Mapping`, `ConnectionRef`,
+    `ConnectorStepInfo`, `Loop`, `FormatSegments = 3`; `Canonical` and `Hash` (`"sha256:"` + hex of the
+    canonical JSON, `PlanHash` excluded).
+  - `segment`: `Dispatch`, `NodeStatusRow`, `EventValue`, `Capability`, and the codes
+    `SEGMENT_PLAN_UNSUPPORTED`, `SEGMENT_RUNNER_INCAPABLE`, `PLAN_INVARIANT_BROKEN`, `PLAN_FORMAT_UNSUPPORTED`.
+  - `paths`: compiled mapping paths, `Parse` of today's text, `Format`/`String` back to it, `Get` and `Set`
+    for paths without an Each step.
+  - `traits`: `Traits` and `For(pluginType, action, settings, rules)`, with the side-effect table by plugin,
+    action and HTTP method.
+  - `rules`: `RuleSet` with a strict YAML `Parse`, `Validate` (`SEGMENT_RULES_INVALID`) and `Hash`.
+- `public:` `message.Message.Segment` (`segment`, set only on a plan v3 dispatch) and
+  `message.ResultMessage` `segment_id`, `plan_hash`, `archive_format`, `nodes`, `resumed_from_seq`,
+  `entry_input_bytes`, all omitted when unset. A v2 message and result marshal byte for byte as before
+  (`pkg/message/testdata/golden`).
+- `public:` `flatoutput.EventFired(flat, nodeID, endpoint)`: whether a node's event port fired in a flat
+  output, by plan v2's rule (Zeus's gate), so a segment's status rows answer as the flat keys do.
+- `public:` `message.Message.SegmentRows`: the status rows a segment's processor adds to its result; the
+  result service copies them, with the segment id, plan hash and archive format, into
+  `ResultMessage.nodes`.
+- `public:` `message.CapabilitiesBucketConfig`: the `RUNNER_CAPABILITIES` KV bucket's configuration.
+- `internal:` `gopkg.in/yaml.v3` is now a direct requirement.
+
+### Removed: the execution packages moved into Elysium
+
+- `public:` **Breaking.** `pkg/embedded` (the runtime and every embedded processor), `pkg/runner` (with
+  `pkg/runner/argus`), `pkg/client`, `pkg/resolver` and `pkg/records`, with `internal/nats`,
+  `internal/tracing`, `examples/runner` and `examples/runner-with-tracing`, are removed. They live in Olympus
+  under `elysium/internal/{engine,nodes/embedded,transport,resolve/resolver,records}`, unchanged apart from
+  import paths. **Every tag cut before this release has them** (v0.40.0 to v0.45.0 among them); a module pinned to one keeps building.
+- `public:` Zeus reads a unit's flat output through `pkg/execspec/flatoutput` (below), not the resolver.
+- `internal:` goja, Argus and the OTLP trace exporter are no longer requirements of the module. The
+  conformance tests of the moved packages (`tests/{client,error,integration,message_service,message,runner,
+  nats_mock,tracing}_test.go`, `tests/embedded_helpers.go`) moved with them; `tests/azurite_blob_test.go` keeps
+  its storage tests and loses only the resolver round trip.
+
+### Added: `execspec/flatoutput`
+
+- `internal:` New package `pkg/execspec/flatoutput` (`ExtractNodeData`, `PriorOutputsFromFlat`): the
+  reader of the flat unit output format, moved unchanged out of `pkg/resolver`, whose
+  `ExtractNodeDataFromFlatOutput` and `BuildPriorUnitOutputsFromFlat` keep their signatures and call it.
+  Zeus reads event values through it once the resolver moves to Elysium.
+
+### Changed: numbers are read exactly
+
+- `public:` New package `jsonnum`: `Unmarshal`, `Normalise` and `Float64`. A decoded JSON number is a
+  `float64` when `json.Marshal` prints that float64 back as the same text, otherwise a `json.Number`
+  holding the original text (`9007199254740993`, `7.50`, `0.1000000000000000055511`).
+- `public:` `archive.Reader.Flat`, the records reader, and JSON Parse and JSON Produce (object,
+  root-array and streamed paths) decode with that rule, so such numbers reach the next node and the
+  output file with the text that was written. Most numbers keep their `float64` type.
+- `public:` Schema validation, `uniqueItems` and Simple Condition still judge a number as the
+  `float64` it equals, so no verdict changes. A JS Runner receives each number as a `float64`, as
+  before. The records reader no longer turns large integers into `int64`: they are `json.Number`.
+
+### Fixed: a late claim write no longer replaces a newer execution's claim
+
+- `public:` Every write of a unit's `EXECUTION_HEARTBEATS` entry after the claim (the refresh,
+  `retrying`, `done`) is conditional on the revision this delivery wrote: a write over another
+  execution's claim is refused, logged (`Claim write refused: the unit's claim belongs to another
+  execution`) and counted through the optional `ClaimObserver` on the `UnitObserver`.
+- `public:` The claim is refreshed until the result is reported, not only while `Process` runs, so
+  a slow report no longer lets another delivery take the claim and run the unit again.
+
+### Added: ambiguous output key names are logged and counted
+
+- `public:` `runtime.FindAmbiguousKeys` returns each field name in an output that a path cannot
+  tell apart from nesting (it contains `/`, `[` or `]`, starts with `$`, or is empty), with its
+  path in today's written form, walking objects and list items and never a file reference.
+- `public:` The embedded runtime logs `output key ambiguous` (warn; `workflow_id`, `run_id`,
+  `node_id`, `plugin`, `field_path`, never the value) for such a name in an embedded node's output,
+  once per field path per node per unit, and in the unit's own output before it is flattened. A
+  host counts them through `runtime.SetAmbiguousOutputKeyHook`; `runtime.ReportAmbiguousOutputKeys`
+  does the same for output a host flattens itself. Outputs and results are unchanged.
 
 ### Added: staff passports
 
@@ -75,7 +209,9 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ### Fixed: HTTP Client refuses IPv6 addresses that carry an IPv4 one
 
-- `public:` The HTTP Client egress policy (`pkg/embedded/processors/httpclient/egress.go`) judges a
+- `public:` The HTTP Client egress policy (`pkg/embedded/processors/httpclient/egress.go` in v0.43.1;
+  after the move above it is Olympus `elysium/internal/nodes/embedded/httpclient/egress.go`, which
+  carries the same fix) judges a
   NAT64 address (`64:ff9b::/96`) by the IPv4 address in its last 32 bits, and refuses local-use
   NAT64 (`64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo (`2001::/32`) outright, as
   `translated IPv4`, on every port. Go classifies these as ordinary global addresses, so

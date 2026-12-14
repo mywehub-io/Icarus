@@ -34,7 +34,7 @@ import (
 // Every stream of every environment sharing a NATS cluster reserves its cap there, so the total
 // must stay well inside the server's max_file_store.
 var (
-	// DefaultWorkStreamMaxBytes caps a unit, results or trigger stream, whose messages are small
+	// DefaultWorkStreamMaxBytes caps a segment, results or trigger stream, whose messages are small
 	// references.
 	DefaultWorkStreamMaxBytes = envBytes("ICARUS_WORK_STREAM_MAX_BYTES", 256<<20)
 	// DefaultDLQStreamMaxBytes caps a dead letter stream.
@@ -108,7 +108,7 @@ func EnsureSizeCap(ctx context.Context, js StreamUpdater, stream jetstream.Strea
 type StreamKind int
 
 const (
-	// WorkStream is a unit, results or trigger stream: every message is work a consumer must do.
+	// WorkStream is a segment, results or trigger stream: every message is work a consumer must do.
 	WorkStream StreamKind = iota
 	// DLQStream is a dead-letter stream, read by a person.
 	DLQStream
@@ -118,7 +118,7 @@ const (
 // until a consumer acknowledges them (WorkQueue), so the cap bounds only real backlog rather than
 // work already done, and a full stream refuses new messages (DiscardNew): the publisher gets an
 // error it can act on (Hermes answers 503, Zeus retries the dispatch) instead of the oldest
-// unconsumed message being dropped without a trace (workplan infra-fault-tolerance, D3).
+// unconsumed message being dropped without a trace.
 //
 // Retention cannot change in place (NATS 2.10: "can not change retention policy to/from
 // workqueue"), so a stream created before this keeps limits retention until it is migrated
@@ -194,7 +194,7 @@ func EnsureStreamPolicy(ctx context.Context, js StreamUpdater, stream jetstream.
 	return nil
 }
 
-// ExecutionHeartbeatsBucket is the KV bucket the runner writes each unit's liveness heartbeat and
+// ExecutionHeartbeatsBucket is the KV bucket the runner writes each segment's liveness heartbeat and
 // claim to, and Zeus's liveness sweeper reads.
 const ExecutionHeartbeatsBucket = "EXECUTION_HEARTBEATS"
 
@@ -209,6 +209,31 @@ func HeartbeatBucketConfig() jetstream.KeyValueConfig {
 	return jetstream.KeyValueConfig{
 		Bucket:   ExecutionHeartbeatsBucket,
 		TTL:      ExecutionHeartbeatTTL,
+		Replicas: StreamReplicas(),
+	}
+}
+
+// CapabilitiesBucketConfig is the configuration RUNNER_CAPABILITIES is created with
+// (see Olympus/docs/services/elysium/data-model.md): an Elysium pod's capability entry lives 90 s without
+// a refresh, one value per key. Whichever side finds the bucket missing first creates it (an Elysium
+// pod on its first write, Zeus's watcher at start), so both take it from here.
+func CapabilitiesBucketConfig() jetstream.KeyValueConfig {
+	return jetstream.KeyValueConfig{
+		Bucket:   "RUNNER_CAPABILITIES",
+		TTL:      90 * time.Second,
+		History:  1,
+		Replicas: StreamReplicas(),
+	}
+}
+
+// CheckpointsBucketConfig is the configuration SEGMENT_CHECKPOINTS is created with
+// (see Olympus/docs/services/elysium/data-model.md): a segment's pointer lives 24 h without a write, one
+// value per key. Only Elysium pods use the bucket; the first to find it missing creates it.
+func CheckpointsBucketConfig() jetstream.KeyValueConfig {
+	return jetstream.KeyValueConfig{
+		Bucket:   "SEGMENT_CHECKPOINTS",
+		TTL:      24 * time.Hour,
+		History:  1,
 		Replicas: StreamReplicas(),
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/wehubfusion/Icarus/pkg/filestore"
 )
 
-// filestore against Azurite (raw-payloads phase 1 step 4): a 0-byte file, a 100 MB file streamed
+// filestore against Azurite: a 0-byte file, a 100 MB file streamed
 // both ways without holding it in memory, Abort leaving no blob, the blob's Content-Type, and a
 // path outside the run refused before any request.
 

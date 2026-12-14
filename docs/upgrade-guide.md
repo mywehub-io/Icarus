@@ -1,5 +1,14 @@
 # Upgrade guide
 
+## Upgrading past v0.40.0: execution moved into Elysium
+
+Breaking: `pkg/embedded` (with `runtime` and every processor), `pkg/runner` (with `argus`), `pkg/client`,
+`pkg/resolver` and `pkg/records` are gone; they live in Elysium, unchanged apart from import paths (see the
+README's table). A module that imported them stays on v0.40.0, which never changes, or moves to Elysium.
+Zeus's one use of the resolver, `resolver.ExtractNodeDataFromFlatOutput`, is
+`execspec/flatoutput.ExtractNodeData`, the same function moved. goja, Argus and the OTLP exporter are no
+longer requirements of the Icarus module.
+
 ## Upgrading to v0.33.0
 
 Additive: no existing error changes type.

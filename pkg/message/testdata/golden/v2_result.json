@@ -1,0 +1,32 @@
+{
+  "correlation_id": "corr-1",
+  "execution_id": "exec-1",
+  "workflow_id": "wf-1",
+  "run_id": "run-1",
+  "node_id": "node-1",
+  "status": "failed",
+  "events": {
+    "node-1-/true": true
+  },
+  "error": {
+    "code": "E1",
+    "message": "boom",
+    "retryable": false,
+    "type": "internal",
+    "detail": {
+      "node_id": "emb-1",
+      "node_label": "Upper",
+      "plugin_type": "plugin-strings",
+      "code": "E1",
+      "message": "boom"
+    }
+  },
+  "attempt": 5,
+  "plugin_type": "plugin-js",
+  "execution_time_ms": 12,
+  "result_size": 34,
+  "trace_parent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+  "timestamp": "2026-12-02T00:00:02Z",
+  "created_at": "2026-12-02T00:00:02Z",
+  "updated_at": "2026-12-02T00:00:02Z"
+}

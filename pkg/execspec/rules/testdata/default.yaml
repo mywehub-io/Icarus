@@ -1,0 +1,41 @@
+# An earlier copy of the default rules file (Olympus/docs/services/zeus/configuration.md). Zeus's
+# own copy is zeus/internal/planner/rules/default.yaml; this one only proves the schema parses it.
+version: "s1-2026-12.1"
+planner:
+  inline: embeddable
+  fanIn: byUnit
+  connectorSteps: ownSegments
+  triggerJoins: false
+  parallelBranches: shareSegment
+  schedule: levels
+embeddable:
+  - plugin-js
+  - plugin-date-formatter
+  - plugin-json-operations
+  - plugin-simple-condition
+  - plugin-strings
+  - plugin-http-client
+  - plugin-error
+  - plugin-constant-value-generator
+  - plugin-connector-input
+  - plugin-connector-result
+heavy:
+  - plugin: plugin-esr-operation
+  - plugin: plugin-sftp-client
+  - plugin: plugin-azure-blob
+  - plugin: plugin-xlsx-operations
+  - plugin: plugin-csv-operations
+ownSegment:
+  - plugin: plugin-stage-object
+  - plugin: plugin-esr-operation
+limits:
+  maxNodesPerSegment: 50
+  maxSegmentTime: 30m
+  defaultNodeTimeout: 2m
+  nodeTimeouts:
+    plugin-esr-operation: 30m
+    plugin-transform: 2m
+  timeoutRetries: 2
+loops:
+  parallelItems: 8
+  chunkItems: 1000

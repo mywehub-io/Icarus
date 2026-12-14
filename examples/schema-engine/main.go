@@ -91,4 +91,3 @@ func main() {
 		fmt.Printf("[INFO ] %s %s (%s)\n", e.Path, e.Message, e.Code)
 	}
 }
-

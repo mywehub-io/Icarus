@@ -25,9 +25,9 @@ const (
 
 // ValidationIssue represents a single validation finding (error, warning, or info).
 type ValidationIssue struct {
-	Path    string `json:"path"`
-	Message string `json:"message"`
-	Code    string `json:"code"`
+	Path     string   `json:"path"`
+	Message  string   `json:"message"`
+	Code     string   `json:"code"`
 	Severity Severity `json:"severity"`
 }
 
@@ -89,7 +89,7 @@ type ProcessOptions struct {
 	// ByteDefault, when set, is called for a BYTE property that takes its default value (a base64
 	// string saved in the schema) and returns the value to use instead: the processor decodes the
 	// default and writes it as a file, so the property carries a file reference like every other
-	// byte value (raw payloads Q4). Nil keeps the base64 string. JSON schemas only.
+	// byte value. Nil keeps the base64 string. JSON schemas only.
 	ByteDefault func(property, base64Value string) (interface{}, error)
 }
 

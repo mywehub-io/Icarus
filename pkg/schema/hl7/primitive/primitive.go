@@ -28,13 +28,14 @@ func (e *FieldError) Error() string { return e.Message }
 
 // ValidatePrimitive validates HL7 scalar primitive data types.
 // Only truly scalar types are validated here:
-//   ST, TX, FT — free text (no format constraint)
-//   NM         — numeric
-//   SI         — sequence ID (non-negative integer)
-//   DT         — date (YYYY[MM[DD]])
-//   TM         — time (HH[MM[SS[.S+]]][±ZZZZ])
-//   DTM / TS   — date-time
-//   ID, IS     — coded value (table-driven; format not checked here)
+//
+//	ST, TX, FT — free text (no format constraint)
+//	NM         — numeric
+//	SI         — sequence ID (non-negative integer)
+//	DT         — date (YYYY[MM[DD]])
+//	TM         — time (HH[MM[SS[.S+]]][±ZZZZ])
+//	DTM / TS   — date-time
+//	ID, IS     — coded value (table-driven; format not checked here)
 //
 // Composite types (SN, MO, NR) are NOT validated here — their components are
 // split by the HL7 parser and each component is validated by its own scalar type.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/wehubfusion/Icarus/pkg/jsonnum"
 	"github.com/wehubfusion/Icarus/pkg/schema/contracts"
 )
 
@@ -41,8 +42,11 @@ func (p *JSONSchemaProcessor) Process(inputData []byte, cs contracts.CompiledSch
 	}
 	s := compiled.schema
 
+	// Numbers are decoded exactly (jsonnum): a number a float64 would change stays a json.Number
+	// holding its text, so the output marshals it back byte for byte. Validation sees each number as
+	// the float64 it equals (validationView), so verdicts, messages and uniqueItems are unchanged.
 	var data interface{}
-	if err := json.Unmarshal(inputData, &data); err != nil {
+	if err := jsonnum.Unmarshal(inputData, &data); err != nil {
 		return nil, fmt.Errorf("invalid input JSON: %w", err)
 	}
 
@@ -62,7 +66,11 @@ func (p *JSONSchemaProcessor) Process(inputData []byte, cs contracts.CompiledSch
 		}
 	}
 
-	validationResult := p.validator.ValidateWithOptions(data, s, options.CollectAllErrors)
+	view, err := floatNumbers(data)
+	if err != nil {
+		return nil, err
+	}
+	validationResult := p.validator.ValidateWithOptions(view, s, options.CollectAllErrors)
 
 	outputData, err := json.Marshal(data)
 	if err != nil {
@@ -71,11 +79,11 @@ func (p *JSONSchemaProcessor) Process(inputData []byte, cs contracts.CompiledSch
 
 	errs, warns, infos := contracts.ApplyAndBucket(validationResult.Errors, options.CodeSeverityOverrides)
 	result := &contracts.ProcessResult{
-		Valid:     len(errs) == 0,
-		Data:      outputData,
-		Errors:    errs,
-		Warnings:  warns,
-		Infos:     infos,
+		Valid:    len(errs) == 0,
+		Data:     outputData,
+		Errors:   errs,
+		Warnings: warns,
+		Infos:    infos,
 	}
 	return result, nil
 }

@@ -18,8 +18,8 @@ type Engine struct {
 
 	registry *ProcessorRegistry
 
-	// compiledJSON caches parsed JSON schemas by the SHA-256 of their definition (raw payloads
-	// phase 16): an embedded JSON Parser or Producer used to parse its schema for every item. A
+	// compiledJSON caches parsed JSON schemas by the SHA-256 of their definition: without
+	// the cache, an inline JSON Parser or Producer used to parse its schema for every item. A
 	// parsed JSON schema is only read while processing (defaults are copied out), so one is shared
 	// safely. Bounded; it starts again empty when full.
 	compiledMu   sync.RWMutex

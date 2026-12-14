@@ -73,13 +73,13 @@ if errs.As(err, &appErr) {
 
 ## Permanent vs transient errors
 
-The embedded runtime distinguishes these via `NodeFailureError.Permanent`:
+The inline runtime (now in Elysium) distinguishes these via `NodeFailureError.Permanent`:
 
 - `Permanent = true`: the runner does not NAK the message (no redelivery).
 - `Permanent = false`: the runner retries the unit with backoff up to `MaxDeliver`, and reports
   the failure only on the last attempt (see Runner error flow).
 
-For plugin processors, return a `NodeFailureError` from `EmbeddedNode.Process` when the
+For plugin processors, return a `NodeFailureError` from `InlineNode.Process` (Elysium `elysium/internal/engine/runtime`) when the
 failure is deterministic (e.g. schema mismatch, missing required field). Return a plain
 error for transient failures (e.g. downstream timeout, network hiccup).
 

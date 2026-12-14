@@ -24,8 +24,8 @@ func (p *Parser) ParseCSV(schemaBytes []byte) (*CSVSchema, error) {
 	}
 
 	var raw struct {
-		Name          string              `json:"name,omitempty"`
-		Delimiter     string              `json:"delimiter,omitempty"`
+		Name          string             `json:"name,omitempty"`
+		Delimiter     string             `json:"delimiter,omitempty"`
 		ColumnHeaders stdjson.RawMessage `json:"columnHeaders"`
 	}
 

@@ -57,7 +57,7 @@ func TestIsTransientError(t *testing.T) {
 		{"azure 429", &azcore.ResponseError{StatusCode: http.StatusTooManyRequests}, true},
 		{"azure 404", wrap(&azcore.ResponseError{StatusCode: http.StatusNotFound}), false},
 		{"azure 403", &azcore.ResponseError{StatusCode: http.StatusForbidden}, false},
-		{"a deadline the unit set itself", wrap(context.DeadlineExceeded), true},
+		{"a deadline the segment set itself", wrap(context.DeadlineExceeded), true},
 		{"cancelled", context.Canceled, false},
 	} {
 		if got := IsTransientError(tc.err); got != tc.want {
