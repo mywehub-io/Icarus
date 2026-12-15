@@ -13,6 +13,12 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: the WeHub Cloud runner's run passports
+
+- `public:` `passport.Config` has `CloudRunner`. On, a run passport whose `runner` is the nil UUID
+  (the WeHub Cloud runner) is accepted; every other rule still applies. Off (the default), it is
+  refused as before. A service sets it from the switch that reads the Cloud runner's certificate.
+
 ### Added: Postgres logins with an Entra token
 
 - `public:` `pgentra` (new): `New` returns a `TokenSource` for a pod's AKS workload identity, and

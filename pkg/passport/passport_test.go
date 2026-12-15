@@ -288,6 +288,26 @@ func TestRunPassportRefusals(t *testing.T) {
 	}
 }
 
+func TestRunPassportCloudRunner(t *testing.T) {
+	nilRunner := func(m map[string]any) { m["runner"] = nilUUID }
+	cloud := cfg
+	cloud.CloudRunner = true
+	id, err := cloud.Identity(runPassport(nilRunner))
+	if err != nil {
+		t.Fatalf("CloudRunner on: %v", err)
+	}
+	if id.Type != TypeRun || id.Runner != nilUUID {
+		t.Errorf("CloudRunner on: %+v", id)
+	}
+	// Every other rule still holds.
+	if _, err := cloud.Identity(runPassport(func(m map[string]any) { nilRunner(m); delete(m, "refs") })); !errors.Is(err, ErrMalformed) {
+		t.Errorf("CloudRunner on, no refs: %v", err)
+	}
+	if _, err := cfg.Identity(runPassport(nilRunner)); !errors.Is(err, ErrMalformed) {
+		t.Errorf("CloudRunner off: %v", err)
+	}
+}
+
 const staffPassport = `{"iss":"` + issuer + `","aud":["wehub-platform"],"sub":"` + oid + `","uid":"` + oid +
 	`","ptype":"staff","actor":"person","svc":"cluster.local/ns/olympus-uat/sa/admin-ingressgateway",` +
 	`"name":"Ada Lovelace","email":"ada@example.test","exp":1764500000,"jti":"j-staff"}`
