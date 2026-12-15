@@ -48,6 +48,15 @@ func TestTokenRefusesAnEmptyToken(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestFromCredentialRefusesNil(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("FromCredential(nil) did not panic")
+		}
+	}()
+	FromCredential(nil)
+}
+
 func TestNewNeedsClientAndTenant(t *testing.T) {
 	t.Setenv(EnvTokenFile, "/var/run/secrets/azure/tokens/azure-identity-token")
 

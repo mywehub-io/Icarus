@@ -84,8 +84,12 @@ func New(opts Options) (*TokenSource, error) {
 }
 
 // FromCredential returns a TokenSource over any credential, such as azidentity's
-// AzureCLICredential for a person connecting from a laptop.
+// AzureCLICredential for a person connecting from a laptop. A nil credential panics here, at
+// start-up, rather than at the first connection.
 func FromCredential(cred azcore.TokenCredential) *TokenSource {
+	if cred == nil {
+		panic("pgentra: FromCredential: nil credential")
+	}
 	return &TokenSource{cred: cred}
 }
 
