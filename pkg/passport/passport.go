@@ -137,6 +137,10 @@ type Config struct {
 	// Audience, when set, must be one of the passport's aud values. Cerberus issues every passport
 	// for "wehub-platform".
 	Audience string
+	// CloudRunner accepts a run passport whose runner is the nil UUID: the WeHub Cloud runner, which
+	// Cerberus mints for only with its own Cloud runner switch on. Off (the default), the nil runner
+	// is refused. A service sets it from the same switch that reads the Cloud runner's certificate.
+	CloudRunner bool
 }
 
 var (
@@ -173,7 +177,7 @@ func (c Config) Identity(claims map[string]any) (Identity, error) {
 	case c.Audience != "" && !hasAudience(claims["aud"], c.Audience):
 		return Identity{}, ErrWrongAudience
 	}
-	return fromPassport(claims, Type(ptype))
+	return fromPassport(claims, Type(ptype), c.CloudRunner)
 }
 
 // Organization returns the organisation a request acts in. A request, job or run passport names it, and
@@ -191,7 +195,7 @@ func Organization(id Identity, header string) (string, error) {
 	return id.Organization, nil
 }
 
-func fromPassport(claims map[string]any, t Type) (Identity, error) {
+func fromPassport(claims map[string]any, t Type, cloudRunner bool) (Identity, error) {
 	id := Identity{
 		Passport:     true,
 		Type:         t,
@@ -241,7 +245,7 @@ func fromPassport(claims map[string]any, t Type) (Identity, error) {
 		// deployment, svc the runner's SPIFFE id, runner, org, and refs, always present.
 		need(id.Service != "", "svc")
 		need(uuidPattern.MatchString(id.Organization), "org")
-		need(uuidPattern.MatchString(id.Runner) && id.Runner != nilUUID, "runner")
+		need(uuidPattern.MatchString(id.Runner) && (id.Runner != nilUUID || cloudRunner), "runner")
 		need(uuidPattern.MatchString(id.Deployment), "dep")
 		need(str(claims, "sub") == id.Deployment, "sub equal to dep")
 		need(id.UserID == "", "no uid")
