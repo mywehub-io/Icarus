@@ -13,6 +13,20 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: blob storage with an Entra credential
+
+- `public:` `workloadidentity` (new): `NewCredential` returns the Azure SDK credential of a pod's AKS
+  workload identity. The client ID and tenant ID are explicit, or empty to use the identity the pod's
+  service account is annotated with.
+- `public:` `storage.NewAzureBlobClientWithCredential` returns an `AzureBlobClient` that signs in with
+  an Entra credential instead of the account key. It never creates its container, and it returns
+  `ErrForeignBlobURL` for a blob URL that is not on its own account, so a token is only ever sent
+  there. `NewAzureBlobClient` behaves as before.
+- `public:` `storage.OpenAccount` picks the login from one `AccountConfig` (`key`, the default, or
+  `entra`) and makes `AzureBlobClient`s and Azure SDK clients that share its credential.
+- `internal:` `pgentra` builds its credential with `workloadidentity`. Its API is unchanged;
+  `pgentra.ErrNoTokenFile` is now `workloadidentity.ErrNoTokenFile`, and its text names that package.
+
 ### Added: the WeHub Cloud runner's run passports
 
 - `public:` `passport.Config` has `CloudRunner`. On, a run passport whose `runner` is the nil UUID

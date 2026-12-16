@@ -36,6 +36,7 @@ use stays here, as `pkg/execspec/flatoutput`.
 | `pkg/jobs`, `platform/...` | Iris jobs and audit events |
 | `pkg/sentryscrub` | The Sentry hook that keeps message content out of events |
 | `pkg/pgentra` | Entra access tokens a workload uses as its Postgres password |
+| `pkg/workloadidentity` | The Entra credential of an AKS workload identity, for Azure SDK clients |
 
 ## Installation
 
