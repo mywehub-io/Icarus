@@ -75,9 +75,12 @@ func (c *Coordinator) OutgoingContext(ctx context.Context, ref JobRef) (context.
 	return metadata.NewOutgoingContext(ctx, md), nil
 }
 
-// requestPassport returns the request passport Begin sends Iris: the token Options.RequestPassport
-// gives, when it is a request passport. It reads the token's claims without verifying them, only
-// so a person's Entra token is never sent in its place: Iris verifies the passport.
+// requestPassport returns the passport Begin sends Iris: the token Options.RequestPassport gives,
+// when it is a person's passport, a request passport or a staff passport. A staff passport is the
+// one Apollo's staff delete forwards from the admin gateway; it names no organisation, and Iris
+// creates a job from it only for the kinds it lists, in the organisation the request names. It
+// reads the token's claims without verifying them, only so a person's Entra token, or a job or
+// maintenance passport, is never sent in its place: Iris verifies the passport and decides.
 func (c *Coordinator) requestPassport(ctx context.Context) (string, error) {
 	if c.opts.RequestPassport == nil {
 		return "", fmt.Errorf("%w: Options.RequestPassport is not set", ErrNoPassport)
@@ -93,8 +96,8 @@ func (c *Coordinator) requestPassport(ctx context.Context) (string, error) {
 	if token == "" {
 		return "", fmt.Errorf("%w: the request carries no token", ErrNoPassport)
 	}
-	if t := passportType(token); t != "request" {
-		return "", fmt.Errorf("%w: the request's token is not a request passport", ErrNoPassport)
+	if t := passportType(token); t != "request" && t != "staff" {
+		return "", fmt.Errorf("%w: the request's token is not a request or staff passport", ErrNoPassport)
 	}
 	return token, nil
 }

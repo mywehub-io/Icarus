@@ -102,10 +102,10 @@ type Options struct {
 	// OutgoingContext give the job's work its passport. Nil, or a client with no Cerberus
 	// connection, keeps today's behaviour: the service token on every Iris call.
 	Passports JobPassports
-	// RequestPassport returns the request passport of the person whose request Begin serves: the
-	// bearer the service received, with or without its "Bearer " prefix. Used only with
-	// Passports; Begin refuses (ErrNoPassport) when it is nil, fails, or returns a token that is
-	// not a request passport.
+	// RequestPassport returns the passport of the person whose request Begin serves: the bearer
+	// the service received, with or without its "Bearer " prefix. Used only with Passports; Begin
+	// refuses (ErrNoPassport) when it is nil, fails, or returns a token that is neither a request
+	// passport nor a staff passport. Iris decides which jobs a staff passport creates.
 	RequestPassport TokenSource
 }
 
