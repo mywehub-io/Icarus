@@ -50,6 +50,8 @@ var (
 	requestPassport = jwt(`{"ptype":"request","org":"` + orgID + `"}`)
 	entraToken      = jwt(`{"oid":"user-1","tid":"tenant"}`)
 	jobPassportJWT  = jwt(`{"ptype":"job","job":"JOB-1"}`)
+	staffPassport   = jwt(`{"ptype":"staff","uid":"user-1"}`)
+	maintenanceJWT  = jwt(`{"ptype":"maintenance","purpose":"p"}`)
 )
 
 func withPassports(p jobs.JobPassports, bearer *string) func(*jobs.Options) {
@@ -75,11 +77,25 @@ func TestBeginSendsTheRequestPassport(t *testing.T) {
 	assert.Equal(t, orgID, e.iris.creates[0].GetClientId(), "the request body is unchanged")
 }
 
+// A staff delete forwards the staff member's staff passport; Iris decides which jobs it creates.
+func TestBeginSendsAStaffPassport(t *testing.T) {
+	bearer := "Bearer " + staffPassport
+	e := newEnv(t, &fakeIris{}, withPassports(&fakePassports{}, &bearer))
+	op, err := e.c.Begin(context.Background(), spec())
+	require.NoError(t, err)
+	assert.Equal(t, "JOB-1", op.JobID())
+	md := e.iris.createMD[0]
+	assert.Equal(t, []string{"Bearer " + staffPassport}, md.Get("authorization"))
+	assert.Empty(t, md.Get("x-client-id"))
+	assert.Equal(t, orgID, e.iris.creates[0].GetClientId(), "the job's organisation is the request's")
+}
+
 func TestBeginRefusesWithoutARequestPassport(t *testing.T) {
 	for name, bearer := range map[string]string{
 		"no token":     "",
 		"entra token":  "Bearer " + entraToken,
 		"job passport": jobPassportJWT,
+		"maintenance":  maintenanceJWT,
 		"not a jwt":    "opaque",
 	} {
 		t.Run(name, func(t *testing.T) {
