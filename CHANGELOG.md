@@ -27,6 +27,15 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 - `internal:` `pgentra` builds its credential with `workloadidentity`. Its API is unchanged;
   `pgentra.ErrNoTokenFile` is now `workloadidentity.ErrNoTokenFile`, and its text names that package.
 
+### Changed: a job is begun from a staff passport too
+
+- `public:` Under passports, `Coordinator.Begin` sends Iris the token `Options.RequestPassport`
+  returns when it is a request passport or a staff passport (`ptype: staff`). Any other token
+  (a job or maintenance passport, an Entra token, none) is still refused with `ErrNoPassport`
+  before Iris is called. Iris decides which jobs a staff passport creates; today only Styx's
+  terminology server delete, for Apollo's staff delete.
+
+
 ### Added: the WeHub Cloud runner's run passports
 
 - `public:` `passport.Config` has `CloudRunner`. On, a run passport whose `runner` is the nil UUID
