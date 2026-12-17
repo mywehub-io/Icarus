@@ -80,3 +80,35 @@ func TestOpenAccountWithEntra(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, testAccountURL, sdk.URL())
 }
+
+// The URL is refused without repeating it: a connection string set there by mistake holds the key.
+func TestAccountURLIsNeverQuoted(t *testing.T) {
+	for _, u := range []string{
+		"BlobEndpoint=https://acct.blob.core.windows.net;AccountName=acct;AccountKey=c2VjcmV0",
+		"AccountName=acct;AccountKey=c2VjcmV0:",
+		"https://acct.blob.core.windows.net?sig=c2VjcmV0\n&x",
+		"https://acct.blob.core.windows.net/elysium?sig=c2VjcmV0",
+	} {
+		err := AccountConfig{Auth: AuthEntra, AccountURL: u}.Validate()
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "c2VjcmV0")
+	}
+}
+
+// An untidy connection string, such as one with a final newline, works in the SDK's client as it does
+// in Container's.
+func TestOpenAccountTidiesTheConnectionString(t *testing.T) {
+	for _, cs := range []string{
+		"DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=a2V5;EndpointSuffix=core.windows.net\n",
+		"DefaultEndpointsProtocol=https; AccountName=acct; AccountKey=a2V5;;EndpointSuffix=core.windows.net;\n",
+	} {
+		a, err := OpenAccount(AccountConfig{ConnectionString: cs})
+		require.NoError(t, err)
+		require.Equal(t, "https://acct.blob.core.windows.net", a.ServiceURL())
+		sdk, err := a.Client()
+		require.NoError(t, err)
+		require.Equal(t, "https://acct.blob.core.windows.net/", sdk.URL())
+		_, err = a.Container("elysium", zap.NewNop())
+		require.NoError(t, err)
+	}
+}

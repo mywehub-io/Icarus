@@ -41,11 +41,14 @@ func (c AccountConfig) auth() string {
 	return AuthKey
 }
 
+// Entra reports whether the account is signed in to with AuthEntra, however Auth is written.
+func (c AccountConfig) Entra() bool { return c.auth() == AuthEntra }
+
 // Configured reports whether the configuration names an account: a connection string for AuthKey, an
 // account URL for AuthEntra. A service whose storage is optional tests this, never the connection
 // string, which an Entra login leaves empty.
 func (c AccountConfig) Configured() bool {
-	if c.auth() == AuthEntra {
+	if c.Entra() {
 		return strings.TrimSpace(c.AccountURL) != ""
 	}
 	return strings.TrimSpace(c.ConnectionString) != ""
@@ -83,19 +86,33 @@ func OpenAccount(cfg AccountConfig) (*Account, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if cfg.auth() == AuthEntra {
+	if cfg.Entra() {
 		cred, err := workloadidentity.NewCredential(workloadidentity.Options{ClientID: cfg.ClientID, TenantID: cfg.TenantID})
 		if err != nil {
 			return nil, fmt.Errorf("storage auth %q: %w", AuthEntra, err)
 		}
 		return OpenAccountWithCredential(cfg.AccountURL, cred)
 	}
+	cfg.ConnectionString = tidyConnectionString(cfg.ConnectionString)
 	params := parseConnectionString(cfg.ConnectionString)
 	serviceURL := params["BlobEndpoint"]
 	if serviceURL == "" && params["AccountName"] != "" {
 		serviceURL = fmt.Sprintf("https://%s.blob.core.windows.net", params["AccountName"])
 	}
 	return &Account{cfg: cfg, serviceURL: strings.TrimRight(serviceURL, "/")}, nil
+}
+
+// tidyConnectionString drops the space around a connection string's parts and the parts that are
+// empty or no pair, as parseConnectionString does. The SDK's own parser, which Client uses, keeps the
+// space, so a final newline would end up in every request's URL.
+func tidyConnectionString(connectionString string) string {
+	var parts []string
+	for _, part := range strings.Split(connectionString, ";") {
+		if part = strings.TrimSpace(part); strings.Index(part, "=") > 0 {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, ";")
 }
 
 // OpenAccountWithCredential is OpenAccount for AuthEntra with a given credential, such as a managed

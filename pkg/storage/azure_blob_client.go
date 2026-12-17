@@ -215,11 +215,10 @@ func normaliseAccountURL(accountURL string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("account URL is required")
 	}
+	// The refusal never repeats the value, nor url.Parse's error, which quotes it: a connection string
+	// set here by mistake would put its key in the log.
 	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("account URL: %w", err)
-	}
-	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil ||
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil ||
 		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
 		return "", fmt.Errorf("account URL must be https://<account host>, with no path, query or user")
 	}
