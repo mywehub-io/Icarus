@@ -76,7 +76,7 @@ type BlobStorageClient interface {
 	UploadResult(ctx context.Context, blobPath string, data []byte, metadata map[string]string) (string, error)
 	DownloadResult(ctx context.Context, blobURL string) ([]byte, error)
 	// DownloadFromURL downloads a blob from any URL within the same storage account
-	// using the shared-key credentials. Unlike DownloadResult, the container name is
+	// using the client's own credential. Unlike DownloadResult, the container name is
 	// derived from the URL, not from the configured container. This is the correct method
 	// to use when downloading blobs produced by other services (e.g. Elysium) that share
 	// the same storage account but write to a different container.
@@ -106,19 +106,23 @@ type BlobStorageClient interface {
 	BlobSize(ctx context.Context, blobURL string) (int64, error)
 }
 
-// AzureBlobClient implements BlobStorageClient for Azure Blob Storage using shared keys
-// This implementation is intentionally close to the lightweight blob client used by the
-// plugin backend so we can seamlessly target local Azurite instances over HTTP.
+// AzureBlobClient implements BlobStorageClient for Azure Blob Storage, with the account's shared
+// key (NewAzureBlobClient, which also targets local Azurite instances over HTTP) or with a Microsoft
+// Entra credential (NewAzureBlobClientWithCredential).
 type AzureBlobClient struct {
 	client        *azblob.Client
 	serviceURL    string
 	containerName string
-	credential    *azblob.SharedKeyCredential
 	logger        *zap.Logger
+
+	// Exactly one is set: how a client for a single blob URL signs in.
+	sharedKey *azblob.SharedKeyCredential
+	token     azcore.TokenCredential
 
 	// initMu guards containerInit. One client is shared across concurrently executing
 	// units, so the unsynchronised check-and-set this replaced was a genuine data race
-	// on every upload, not merely a theoretical one.
+	// on every upload, not merely a theoretical one. A client with an Entra credential starts
+	// with containerInit set: it never creates its container.
 	initMu        sync.Mutex
 	containerInit bool
 }
@@ -164,9 +168,61 @@ func NewAzureBlobClient(connectionString, containerName string, logger *zap.Logg
 		client:        client,
 		serviceURL:    strings.TrimRight(serviceURL, "/"),
 		containerName: containerName,
-		credential:    credential,
+		sharedKey:     credential,
 		logger:        logger,
 	}, nil
+}
+
+// NewAzureBlobClientWithCredential creates a client that signs in with a Microsoft Entra credential,
+// such as a workload identity (pkg/workloadidentity), and holds no account key. accountURL is the
+// account's blob endpoint, https://<account>.blob.core.windows.net.
+//
+// The credential needs a blob data role on the container, which must exist: infrastructure code
+// creates it, and the client never does. Methods that take a blob URL refuse one that is not on
+// accountURL's host, before sending anything (see blobClientForURL).
+func NewAzureBlobClientWithCredential(accountURL, containerName string, cred azcore.TokenCredential, logger *zap.Logger) (*AzureBlobClient, error) {
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
+	if cred == nil {
+		return nil, fmt.Errorf("credential is required")
+	}
+	if containerName == "" {
+		return nil, fmt.Errorf("container name is required")
+	}
+	serviceURL, err := normaliseAccountURL(accountURL)
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := azblob.NewClient(serviceURL, cred, &azblob.ClientOptions{ClientOptions: clientOptions(false)})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create blob client: %w", err)
+	}
+	return &AzureBlobClient{
+		client:        client,
+		serviceURL:    serviceURL,
+		containerName: containerName,
+		token:         cred,
+		logger:        logger,
+		containerInit: true,
+	}, nil
+}
+
+// normaliseAccountURL accepts https://<host>[:<port>][/] and returns it without the final slash.
+func normaliseAccountURL(accountURL string) (string, error) {
+	raw := strings.TrimSpace(accountURL)
+	if raw == "" {
+		return "", fmt.Errorf("account URL is required")
+	}
+	// The refusal never repeats the value, nor url.Parse's error, which quotes it: a connection string
+	// set here by mistake would put its key in the log.
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil ||
+		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("account URL must be https://<account host>, with no path, query or user")
+	}
+	return "https://" + u.Host, nil
 }
 
 // UploadResult uploads data to the configured container.
@@ -285,7 +341,7 @@ func (a *AzureBlobClient) DownloadRange(ctx context.Context, blobURL string, off
 	return data, nil
 }
 
-// DownloadResult downloads blob contents using the shared-key client.
+// DownloadResult downloads blob contents from the configured container.
 func (a *AzureBlobClient) DownloadResult(ctx context.Context, reference string) ([]byte, error) {
 	ctx, op := a.startOp(ctx, spanBlobGet, logInfo, attribute.Bool("blob.whole_object", true))
 
@@ -310,7 +366,7 @@ func (a *AzureBlobClient) DownloadResult(ctx context.Context, reference string) 
 	return data, nil
 }
 
-// DownloadFromURL downloads a blob identified by its full URL using the shared-key
+// DownloadFromURL downloads a blob identified by its full URL using the client's own
 // credential. It creates a blob-level client directly from the URL so it works with
 // any container in the same storage account, not just the configured container.
 func (a *AzureBlobClient) DownloadFromURL(ctx context.Context, blobURL string) ([]byte, error) {
@@ -368,18 +424,49 @@ func (a *AzureBlobClient) BlobSize(ctx context.Context, blobURL string) (int64, 
 	return *props.ContentLength, nil
 }
 
-// blobClientForURL builds a blob-level client for any URL in the same storage account.
-// Shared by DownloadFromURL and DownloadRange so the HTTP/Azurite carve-out lives once.
-func (a *AzureBlobClient) blobClientForURL(blobURL string) (*blob.Client, error) {
-	clientOpts := &blob.ClientOptions{
-		ClientOptions: clientOptions(strings.HasPrefix(strings.ToLower(a.serviceURL), "http://")),
-	}
+// ErrForeignBlobURL is returned by a client with an Entra credential for a blob URL that is not on
+// its own storage account.
+var ErrForeignBlobURL = errors.New("blob URL is not on this client's storage account")
 
-	blobClient, err := blob.NewClientWithSharedKeyCredential(blobURL, a.credential, clientOpts)
+// blobClientForURL builds a blob-level client for any URL in the same storage account.
+// Shared by DownloadFromURL, DownloadRange and BlobSize so the HTTP/Azurite carve-out lives once.
+//
+// With an Entra credential the URL must be on the client's own account. Blob URLs arrive in
+// messages, and unlike a shared key, which only signs a request, a token is sent in it: whatever
+// host the URL names would receive a token good for everything the identity can reach.
+func (a *AzureBlobClient) blobClientForURL(blobURL string) (*blob.Client, error) {
+	var (
+		blobClient *blob.Client
+		err        error
+	)
+	if a.token != nil {
+		if err := a.requireOwnAccount(blobURL); err != nil {
+			return nil, err
+		}
+		blobClient, err = blob.NewClient(blobURL, a.token, &blob.ClientOptions{ClientOptions: clientOptions(false)})
+	} else {
+		blobClient, err = blob.NewClientWithSharedKeyCredential(blobURL, a.sharedKey, &blob.ClientOptions{
+			ClientOptions: clientOptions(strings.HasPrefix(strings.ToLower(a.serviceURL), "http://")),
+		})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create blob client for URL: %w", err)
 	}
 	return blobClient, nil
+}
+
+// requireOwnAccount refuses any URL but an https one on the client's account host. The error does
+// not repeat the URL, which may carry a SAS.
+func (a *AzureBlobClient) requireOwnAccount(blobURL string) error {
+	u, err := url.Parse(blobURL)
+	if err != nil {
+		return fmt.Errorf("%w: it does not parse", ErrForeignBlobURL)
+	}
+	if !strings.EqualFold(u.Scheme, "https") || u.User != nil ||
+		!strings.EqualFold("https://"+u.Host, a.serviceURL) {
+		return fmt.Errorf("%w: scheme %q, host %q", ErrForeignBlobURL, u.Scheme, u.Host)
+	}
+	return nil
 }
 
 func downloadAll(ctx context.Context, blobClient *blob.Client) ([]byte, error) {

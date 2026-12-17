@@ -18,12 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
-	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
+
+	"github.com/wehubfusion/Icarus/pkg/workloadidentity"
 )
 
 // Scope is the resource every Azure Database for PostgreSQL token is issued for, in Azure's public
@@ -31,7 +31,7 @@ import (
 const Scope = "https://ossrdbms-aad.database.windows.net/.default"
 
 // EnvTokenFile is the variable the workload identity webhook sets to the projected token's path.
-const EnvTokenFile = "AZURE_FEDERATED_TOKEN_FILE"
+const EnvTokenFile = workloadidentity.EnvTokenFile
 
 // Options names the identity a TokenSource signs in as.
 type Options struct {
@@ -52,7 +52,7 @@ type TokenSource struct {
 // ErrNoTokenFile is returned when no token file is given and AZURE_FEDERATED_TOKEN_FILE is unset:
 // the pod is missing the azure.workload.identity/use label, or the service account has no
 // federated credential for it.
-var ErrNoTokenFile = errors.New("pgentra: no federated token file: set Options.TokenFilePath or " + EnvTokenFile + " (is the pod labelled azure.workload.identity/use?)")
+var ErrNoTokenFile = workloadidentity.ErrNoTokenFile
 
 // New returns a TokenSource for a workload identity. It reads no token yet: the first Token call
 // does, so a pod whose token file appears late still starts.
@@ -65,20 +65,13 @@ func New(opts Options) (*TokenSource, error) {
 	if tenantID == "" {
 		return nil, errors.New("pgentra: tenant ID is required")
 	}
-	tokenFile := strings.TrimSpace(opts.TokenFilePath)
-	if tokenFile == "" {
-		tokenFile = os.Getenv(EnvTokenFile)
-	}
-	if tokenFile == "" {
-		return nil, ErrNoTokenFile
-	}
-	cred, err := azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{
+	cred, err := workloadidentity.NewCredential(workloadidentity.Options{
 		ClientID:      clientID,
 		TenantID:      tenantID,
-		TokenFilePath: tokenFile,
+		TokenFilePath: opts.TokenFilePath,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("pgentra: workload identity credential: %w", err)
+		return nil, fmt.Errorf("pgentra: %w", err)
 	}
 	return &TokenSource{cred: cred}, nil
 }
