@@ -4,20 +4,69 @@ package primitive
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/wehubfusion/Icarus/pkg/schema/hl7/datatypes"
 )
 
-var (
-	reDT  = regexp.MustCompile(`^\d{4}(\d{2}(\d{2})?)?$`)
-	reTM  = regexp.MustCompile(`^\d{2}(\d{2}(\d{2}(\.\d{1,4})?)?)?([+-]\d{4})?$`)
-	reDTM = regexp.MustCompile(`^\d{4}(\d{2}(\d{2}(\d{2}(\d{2}(\d{2}(\.\d{1,4})?)?)?)?)?)?([+-]\d{4})?$`)
-	reNM  = regexp.MustCompile(`^[-+]?\d*\.?\d+$`)
-	reSI  = regexp.MustCompile(`^\d+$`)
-)
+// The formats are checked by hand, not with regular expressions, as a feed's every value passes through
+// them. The expression each one stands for is in its comment, and the tests compare the two.
+
+// leadingDigits is how many digits s starts with.
+func leadingDigits(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
+}
+
+// isDT is ^\d{4}(\d{2}(\d{2})?)?$
+func isDT(s string) bool {
+	n := leadingDigits(s)
+	return n == len(s) && (n == 4 || n == 6 || n == 8)
+}
+
+// isTM is ^\d{2}(\d{2}(\d{2}(\.\d{1,4})?)?)?([+-]\d{4})?$
+func isTM(s string) bool {
+	n := leadingDigits(s)
+	return (n == 2 || n == 4 || n == 6) && isTimeTail(s[n:], n == 6)
+}
+
+// isDTM is ^\d{4}(\d{2}(\d{2}(\d{2}(\d{2}(\d{2}(\.\d{1,4})?)?)?)?)?)?([+-]\d{4})?$
+func isDTM(s string) bool {
+	n := leadingDigits(s)
+	return n >= 4 && n <= 14 && n%2 == 0 && isTimeTail(s[n:], n == 14)
+}
+
+// isTimeTail is ^(\.\d{1,4})?([+-]\d{4})?$, the fraction only after whole seconds.
+func isTimeTail(s string, seconds bool) bool {
+	if seconds && s != "" && s[0] == '.' {
+		n := leadingDigits(s[1:])
+		if n < 1 || n > 4 {
+			return false
+		}
+		s = s[1+n:]
+	}
+	return s == "" || (len(s) == 5 && (s[0] == '+' || s[0] == '-') && leadingDigits(s[1:]) == 4)
+}
+
+// isNM is ^[-+]?\d*\.?\d+$
+func isNM(s string) bool {
+	if s != "" && (s[0] == '-' || s[0] == '+') {
+		s = s[1:]
+	}
+	n := leadingDigits(s)
+	if n < len(s) && s[n] == '.' {
+		s = s[n+1:]
+		n = leadingDigits(s)
+	}
+	return n > 0 && n == len(s)
+}
+
+// isSI is ^\d+$
+func isSI(s string) bool { return s != "" && leadingDigits(s) == len(s) }
 
 // FieldError describes a primitive datatype validation failure (same shape as hl7.ValidationError).
 type FieldError struct {
@@ -49,22 +98,22 @@ func ValidatePrimitive(dataType, value, path string, _ int) *FieldError {
 	case "ST", "TX", "FT", "": // string types
 		return nil
 	case "NM":
-		if !reNM.MatchString(value) {
+		if !isNM(value) {
 			return &FieldError{Path: path, Message: "value must be numeric", Code: "HL7_DATATYPE"}
 		}
 	case "SI":
-		if !reSI.MatchString(value) {
+		if !isSI(value) {
 			return &FieldError{Path: path, Message: "value must be integer", Code: "HL7_DATATYPE"}
 		}
 	case "DT":
-		if !reDT.MatchString(value) {
+		if !isDT(value) {
 			return &FieldError{Path: path, Message: "value must be date (YYYY[MM[DD]])", Code: "HL7_DATATYPE"}
 		}
 		if err := validateDTCalendarRange(value, path); err != nil {
 			return err
 		}
 	case "TM":
-		if !reTM.MatchString(value) {
+		if !isTM(value) {
 			return &FieldError{Path: path, Message: "value must be time (HH[MM[SS]])", Code: "HL7_DATATYPE"}
 		}
 		if err := validateTMRange(value, path); err != nil {
@@ -74,7 +123,7 @@ func ValidatePrimitive(dataType, value, path string, _ int) *FieldError {
 			return err
 		}
 	case "DTM", "TS":
-		if !reDTM.MatchString(value) {
+		if !isDTM(value) {
 			return &FieldError{Path: path, Message: "value must be timestamp (DTM/TS format)", Code: "HL7_DATATYPE"}
 		}
 		if err := validateDTMCalendarRange(value, path); err != nil {

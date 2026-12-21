@@ -144,7 +144,7 @@ func ValidateValidationRulesForType(rules *ValidationRules, fieldType SchemaType
 		// Validate format YYYY-MM-DD
 		for _, s := range []*string{rules.MinDate, rules.MaxDate} {
 			if s != nil && *s != "" {
-				if !dateRe.MatchString(*s) {
+				if !validateDate(*s) {
 					return fmt.Errorf("property '%s': minDate/maxDate must be ISO 8601 date (YYYY-MM-DD)", name)
 				}
 			}

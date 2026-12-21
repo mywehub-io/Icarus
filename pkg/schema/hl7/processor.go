@@ -32,7 +32,7 @@ func (p *HL7SchemaProcessor) ParseSchema(definition []byte) (contracts.CompiledS
 	if err != nil {
 		return nil, fmt.Errorf("hl7 datatype registry load error: %w", err)
 	}
-	out := &CompiledHL7Schema{Schema: compiled, Registry: reg}
+	out := &CompiledHL7Schema{Schema: compiled, Registry: reg, plan: planSegments(compiled.Segments, 0)}
 	if len(compiled.Rules) == 0 {
 		return out, nil
 	}
@@ -129,6 +129,10 @@ func (p *HL7SchemaProcessor) Process(inputData []byte, compiled contracts.Compil
 				Severity: celRuntimeIssueSeverity(e.RuleSeverity),
 			})
 		}
+	}
+
+	if len(raw) == 0 {
+		return &contracts.ProcessResult{Valid: true, Data: inputData}, nil
 	}
 
 	// ── phase 2: apply overrides and bucket ──────────────────────────────────

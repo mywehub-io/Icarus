@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,6 +92,13 @@ type streamWalker struct {
 	dec   *json.Decoder
 	opts  StreamOptions
 	state *validationState
+	at    location // of the value being validated
+}
+
+// validate checks a value found at path.
+func (w *streamWalker) validate(val interface{}, prop *Property, path string) {
+	w.at.start(path)
+	w.v.validateValueIntoState(val, prop, &w.at, w.state)
 }
 
 // stop reports whether the walk must unwind.
@@ -133,7 +142,7 @@ func (w *streamWalker) walkValue(prop *Property, path string) error {
 			return err
 		}
 		if prop != nil {
-			w.v.validateValueIntoState(val, prop, path, w.state)
+			w.validate(val, prop, path)
 		}
 		return w.stop()
 	}
@@ -154,7 +163,7 @@ func (w *streamWalker) walkValue(prop *Property, path string) error {
 		if delim == '[' {
 			placeholder = []interface{}{}
 		}
-		w.v.validateValueIntoState(placeholder, prop, path, w.state)
+		w.validate(placeholder, prop, path)
 		if err := w.stop(); err != nil {
 			return err
 		}
@@ -209,7 +218,7 @@ func (w *streamWalker) walkByteObject(prop *Property, path string) error {
 			value = map[string]interface{}{fileref.Key: m}
 		}
 	}
-	w.v.validateValueIntoState(value, prop, path, w.state)
+	w.validate(value, prop, path)
 	return w.stop()
 }
 
@@ -320,13 +329,12 @@ func (w *streamWalker) walkArray(prop *Property, path string) error {
 		if err != nil {
 			return err
 		}
-		itemPath := fmt.Sprintf("%s[%d]", path, index)
 		if seen != nil {
 			key := itemDigest(val)
 			if _, dup := seen[key]; dup {
 				// Validate reports the first duplicate only, then stops looking.
 				seen = nil
-				if w.state.add(contracts.ValidationError{Path: itemPath, Message: "duplicate item found", Code: "DUPLICATE_ITEM"}) {
+				if w.state.add(contracts.ValidationError{Path: fmt.Sprintf("%s[%d]", path, index), Message: "duplicate item found", Code: "DUPLICATE_ITEM"}) {
 					return errStreamStopped
 				}
 			} else {
@@ -334,7 +342,9 @@ func (w *streamWalker) walkArray(prop *Property, path string) error {
 			}
 		}
 		if items != nil {
-			w.v.validateValueIntoState(val, items, itemPath, w.state)
+			w.at.start(path)
+			w.at.item(int(index))
+			w.v.validateValueIntoState(val, items, &w.at, w.state)
 			if err := w.stop(); err != nil {
 				return err
 			}
@@ -416,56 +426,53 @@ func scalarValue(tok json.Token) (interface{}, error) {
 	return tok, nil
 }
 
-// floatNumbers returns v with every json.Number as float64, copying only when there is one, so the
+// floatNumbers returns v with every json.Number as float64, copying only what holds one, so the
 // item is validated and hashed as Validate would see it while OnItem still gets it as decoded.
 func floatNumbers(v interface{}) (interface{}, error) {
-	if !hasNumber(v) {
-		return v, nil
-	}
-	switch t := v.(type) {
-	case json.Number:
-		return scalarValue(t)
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(t))
-		for k, e := range t {
-			c, err := floatNumbers(e)
-			if err != nil {
-				return nil, err
-			}
-			out[k] = c
-		}
-		return out, nil
-	case []interface{}:
-		out := make([]interface{}, len(t))
-		for i, e := range t {
-			c, err := floatNumbers(e)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = c
-		}
-		return out, nil
-	}
-	return v, nil
+	out, _, err := floatView(v)
+	return out, err
 }
 
-// hasNumber reports whether v holds a json.Number.
-func hasNumber(v interface{}) bool {
+// floatView is floatNumbers; changed is whether out is a copy.
+func floatView(v interface{}) (out interface{}, changed bool, err error) {
 	switch t := v.(type) {
 	case json.Number:
-		return true
+		f, err := scalarValue(t)
+		return f, true, err
 	case map[string]interface{}:
-		for _, e := range t {
-			if hasNumber(e) {
-				return true
+		var cp map[string]interface{}
+		for k, e := range t {
+			c, changed, err := floatView(e)
+			if err != nil {
+				return nil, false, err
 			}
+			if changed {
+				if cp == nil {
+					cp = maps.Clone(t)
+				}
+				cp[k] = c
+			}
+		}
+		if cp != nil {
+			return cp, true, nil
 		}
 	case []interface{}:
-		for _, e := range t {
-			if hasNumber(e) {
-				return true
+		var cp []interface{}
+		for i, e := range t {
+			c, changed, err := floatView(e)
+			if err != nil {
+				return nil, false, err
+			}
+			if changed {
+				if cp == nil {
+					cp = slices.Clone(t)
+				}
+				cp[i] = c
 			}
 		}
+		if cp != nil {
+			return cp, true, nil
+		}
 	}
-	return false
+	return v, false, nil
 }

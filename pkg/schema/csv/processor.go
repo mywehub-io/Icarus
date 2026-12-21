@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/wehubfusion/Icarus/internal/plainjson"
 	"github.com/wehubfusion/Icarus/pkg/schema/contracts"
+	schemajson "github.com/wehubfusion/Icarus/pkg/schema/json"
 )
 
 // CSVSchemaProcessor processes JSON arrays of row objects against a CSV schema definition.
@@ -28,7 +30,7 @@ func (p *CSVSchemaProcessor) ParseSchema(definition []byte) (contracts.CompiledS
 	if err != nil {
 		return nil, fmt.Errorf("csv schema parse error: %w", err)
 	}
-	return &compiledCSVSchema{schema: s}, nil
+	return &compiledCSVSchema{schema: s, object: s.ToObjectSchema()}, nil
 }
 
 // Process runs the full CSV pipeline: parse input rows, apply defaults, structure, validate, marshal output.
@@ -37,16 +39,19 @@ func (p *CSVSchemaProcessor) Process(inputData []byte, cs contracts.CompiledSche
 	if !ok {
 		return nil, fmt.Errorf("expected compiledCSVSchema, got %T", cs)
 	}
-	s := compiled.schema
+	s := compiled.object
 
-	var rows []map[string]interface{}
-	if err := json.Unmarshal(inputData, &rows); err != nil {
-		return nil, fmt.Errorf("invalid input JSON (expected array of objects): %w", err)
+	rows, ok := plainjson.DecodeRows(inputData)
+	if !ok {
+		rows = nil
+		if err := json.Unmarshal(inputData, &rows); err != nil {
+			return nil, fmt.Errorf("invalid input JSON (expected array of objects): %w", err)
+		}
 	}
 
 	if options.ApplyDefaults {
 		var err error
-		rows, err = ApplyCSVDefaults(rows, s)
+		rows, err = applyDefaults(rows, s)
 		if err != nil {
 			return nil, fmt.Errorf("failed to apply csv defaults: %w", err)
 		}
@@ -54,15 +59,15 @@ func (p *CSVSchemaProcessor) Process(inputData []byte, cs contracts.CompiledSche
 
 	if options.StructureData {
 		var err error
-		rows, err = StructureCSVRows(rows, s)
+		rows, err = structureRows(rows, s)
 		if err != nil {
 			return nil, fmt.Errorf("failed to structure csv rows: %w", err)
 		}
 	}
 
-	validationResult := ValidateCSVRowsWithOptions(rows, s, options.CollectAllErrors)
+	validationResult := validateRows(rows, s, options.CollectAllErrors)
 
-	outputData, err := json.Marshal(rows)
+	outputData, err := plainjson.MarshalRows(rows)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal output: %w", err)
 	}
@@ -81,6 +86,7 @@ func (p *CSVSchemaProcessor) Process(inputData []byte, cs contracts.CompiledSche
 // compiledCSVSchema holds a parsed CSV schema.
 type compiledCSVSchema struct {
 	schema *CSVSchema
+	object *schemajson.Schema // schema.ToObjectSchema()
 }
 
 func (c *compiledCSVSchema) SchemaType() string { return string(contracts.FormatCSV) }

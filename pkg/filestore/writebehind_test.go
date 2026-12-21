@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -313,5 +314,64 @@ func TestWriteBehindConcurrentWriters(t *testing.T) {
 	}
 	if wb.PendingBytes() != 0 {
 		t.Fatalf("pending %d", wb.PendingBytes())
+	}
+}
+
+// A file buffered in many writes of any size reads back as the bytes written, from memory, from disk
+// and from storage.
+func TestWriteBehindKeepsBytesAcrossWrites(t *testing.T) {
+	ctx := context.Background()
+	for _, sizes := range [][]int{{}, {0}, {10}, {0, 10, 0}, {1, 1, 1, 5000, 3}, {4096, 4096, 1}, {100000, 7, 300000, 256 << 10, 256 << 10, 1}} {
+		backend := memfs.New()
+		run, err := filestore.New(backend, "w", "r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := filestore.NewWriteBehind(run, filestore.WriteBehindOptions{})
+		w, err := s.Create(ctx, "results/w/r/n/a.bin", "", "a.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []byte
+		for i, n := range sizes {
+			p := bytes.Repeat([]byte{byte('a' + i)}, n)
+			want = append(want, p...)
+			if got, err := w.Write(p); got != n || err != nil {
+				t.Fatal(got, err)
+			}
+			for j := range p {
+				p[j] = '!' // the writer keeps its own copy
+			}
+		}
+		ref, err := w.Close()
+		if err != nil || ref.Size != int64(len(want)) {
+			t.Fatalf("%v: %+v %v", sizes, ref, err)
+		}
+		read := func() {
+			t.Helper()
+			rc, err := s.Open(ctx, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(rc)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("%v: read %d bytes, %v; want %d", sizes, len(got), err, len(want))
+			}
+			path, err := s.OpenToDisk(ctx, ref, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("%v: disk has %d bytes, %v; want %d", sizes, len(got), err, len(want))
+			}
+		}
+		read()
+		if err := s.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(backend.Blobs[ref.Path], want) || s.PendingBytes() != 0 {
+			t.Fatalf("%v: stored %d bytes, %d pending", sizes, len(backend.Blobs[ref.Path]), s.PendingBytes())
+		}
+		read()
 	}
 }

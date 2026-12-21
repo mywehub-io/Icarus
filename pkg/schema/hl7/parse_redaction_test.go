@@ -10,7 +10,7 @@ import (
 // A parse error reaches the validation result and logs; it gives the segment's length, not its
 // content. The content is synthetic.
 func TestParseSegment_TooShortDoesNotEchoContent(t *testing.T) {
-	_, err := parseSegment("Q7", DefaultDelimiters())
+	_, err := newPartStore(nil, DefaultDelimiters()).parseSegment("Q7")
 	if err == nil {
 		t.Fatal("expected an error for a two-character segment")
 	}

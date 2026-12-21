@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/wehubfusion/Icarus/internal/plainjson"
 )
 
 // exactCases stay json.Number: a float64 would change their text.
@@ -195,8 +198,28 @@ func TestAppendJSONFloatMatchesEncodingJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := appendJSONFloat(nil, f); string(got) != string(want) {
+		if got := plainjson.AppendFloat(nil, f); string(got) != string(want) {
 			t.Fatalf("%v: got %s, encoding/json writes %s", f, got, want)
 		}
 	}
+}
+
+// Unmarshal must give what the encoding/json path gives, value or error.
+func FuzzUnmarshalMatchesStd(f *testing.F) {
+	for _, s := range []string{
+		`{"a":7.50,"b":[1,9007199254740993,1e-7,1e-07,-0,1e400]}`, `{"a":1,"a":2.0}`, `"\ud83d\ude00\r"`, "\"\xff\"", `[1,]`, `{} x`, ` 1 `, `01`,
+		strings.Repeat("[", 300) + strings.Repeat("]", 300),
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		var want, got interface{}
+		wantErr, gotErr := unmarshalStd(in, &want), Unmarshal(in, &got)
+		if (wantErr == nil) != (gotErr == nil) || (wantErr != nil && wantErr.Error() != gotErr.Error()) {
+			t.Fatalf("%q: error %v, want %v", in, gotErr, wantErr)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%q: got %#v, want %#v", in, got, want)
+		}
+	})
 }

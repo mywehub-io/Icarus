@@ -18,12 +18,17 @@ type Engine struct {
 
 	registry *ProcessorRegistry
 
-	// compiledJSON caches parsed JSON schemas by the SHA-256 of their definition: without
-	// the cache, an inline JSON Parser or Producer used to parse its schema for every item. A
-	// parsed JSON schema is only read while processing (defaults are copied out), so one is shared
-	// safely. Bounded; it starts again empty when full.
-	compiledMu   sync.RWMutex
-	compiledJSON map[[32]byte]contracts.CompiledSchema
+	// compiled caches parsed JSON and CSV schemas by format and the SHA-256 of their definition:
+	// without the cache, an inline JSON Parser or Producer used to parse its schema for every item,
+	// and CSV Producer for every batch of rows. A parsed schema is only read while processing
+	// (defaults are copied out), so one is shared safely. Bounded; it starts again empty when full.
+	compiledMu sync.RWMutex
+	compiled   map[compiledKey]contracts.CompiledSchema
+}
+
+type compiledKey struct {
+	format SchemaFormat
+	sum    [sha256.Size]byte
 }
 
 const maxCompiledSchemas = 256
@@ -74,7 +79,7 @@ func (e *Engine) Process(
 		return nil, err
 	}
 
-	if format != FormatJSON {
+	if format != FormatJSON && format != FormatCSV {
 		compiled, err := proc.ParseSchema(schemaDef)
 		if err != nil {
 			return nil, err
@@ -82,9 +87,9 @@ func (e *Engine) Process(
 		return proc.Process(inputData, compiled, opts)
 	}
 
-	key := sha256.Sum256(schemaDef)
+	key := compiledKey{format: format, sum: sha256.Sum256(schemaDef)}
 	e.compiledMu.RLock()
-	compiled, ok := e.compiledJSON[key]
+	compiled, ok := e.compiled[key]
 	e.compiledMu.RUnlock()
 	if !ok {
 		parsed, err := proc.ParseSchema(schemaDef)
@@ -93,10 +98,10 @@ func (e *Engine) Process(
 		}
 		compiled = parsed
 		e.compiledMu.Lock()
-		if e.compiledJSON == nil || len(e.compiledJSON) >= maxCompiledSchemas {
-			e.compiledJSON = make(map[[32]byte]contracts.CompiledSchema)
+		if e.compiled == nil || len(e.compiled) >= maxCompiledSchemas {
+			e.compiled = make(map[compiledKey]contracts.CompiledSchema)
 		}
-		e.compiledJSON[key] = compiled
+		e.compiled[key] = compiled
 		e.compiledMu.Unlock()
 	}
 	return proc.Process(inputData, compiled, opts)

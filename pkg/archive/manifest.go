@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/wehubfusion/Icarus/internal/plainjson"
 	"github.com/wehubfusion/Icarus/pkg/execspec/paths"
 	"github.com/wehubfusion/Icarus/pkg/fileref"
 )
@@ -77,21 +78,27 @@ func PortEntryName(nodeID string, port paths.Path) (string, error) {
 // The key must be one of the node's flat keys (<nodeId>-...). A key that names no node (no "-/", or a
 // node id holding "/") is held under k/_/<hash> with an empty node id, as archive v1 held any key.
 func KeyEntryName(nodeID, key string) (string, error) {
-	sum := sha256.Sum256([]byte(key))
-	hash := hex.EncodeToString(sum[:])[:32]
+	hash := keyHash(key)
 	if nodeID == "" {
 		if nodeOfKey(key) != "" {
 			return "", fmt.Errorf("archive: key %q names node %s", key, nodeOfKey(key))
 		}
-		return KeyEntryPrefix + noNode + "/" + hash, nil
+		return KeyEntryPrefix + noNode + "/" + string(hash[:]), nil
 	}
 	if err := checkNodeID(nodeID); err != nil {
 		return "", err
 	}
-	if !strings.HasPrefix(key, nodeID+"-") {
+	if !strings.HasPrefix(key, nodeID) || !strings.HasPrefix(key[len(nodeID):], "-") {
 		return "", fmt.Errorf("archive: key %q is not a flat key of node %s", key, nodeID)
 	}
-	return KeyEntryPrefix + nodeID + "/" + hash, nil
+	return KeyEntryPrefix + nodeID + "/" + string(hash[:]), nil
+}
+
+// keyHash is the first 32 hex characters of the key's SHA-256.
+func keyHash(key string) (hash [32]byte) {
+	sum := sha256.Sum256([]byte(key))
+	hex.Encode(hash[:], sum[:16])
+	return hash
 }
 
 // noNode is the node part of a key entry whose key names no node.
@@ -130,15 +137,18 @@ func FlatKeyPort(key string) (nodeID string, port paths.Path, ok bool) {
 	if field == "" || strings.ContainsAny(field, "[]") || strings.Contains(nodeID, "/") {
 		return "", paths.Path{}, false
 	}
-	port, err := paths.Parse(field)
-	if err != nil || port.ListLevels() > 0 || port.IsRoot() {
-		return "", paths.Path{}, false
+	// A field with none of these is its path's text as it stands: the path text writes an empty step
+	// or "$item" for a list step, and no other step starting with "$".
+	steps := make([]paths.Step, 0, strings.Count(field, "/")+1)
+	for more := true; more; {
+		var step string
+		step, field, more = strings.Cut(field, "/")
+		if step == "" || step[0] == '$' {
+			return "", paths.Path{}, false
+		}
+		steps = append(steps, paths.Step{Field: step})
 	}
-	text, err := port.Format()
-	if err != nil || text != "/"+field {
-		return "", paths.Path{}, false
-	}
-	return nodeID, port, true
+	return nodeID, paths.Path{Steps: steps}, true
 }
 
 // flatKeyOfPort is the flat key a v2 port stands for, for callers on flat keys: the node id, "-",
@@ -161,8 +171,8 @@ func KindOf(raw json.RawMessage) string {
 	if !bytes.HasPrefix(t, []byte(`{"$file"`)) {
 		return KindValue
 	}
-	var v interface{}
-	if json.Unmarshal(t, &v) != nil {
+	v, ok := plainjson.DecodeFloats(t)
+	if !ok && json.Unmarshal(t, &v) != nil {
 		return KindValue
 	}
 	ref, ok := fileref.Parse(v)

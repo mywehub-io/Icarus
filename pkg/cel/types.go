@@ -16,6 +16,11 @@ type CompiledRule struct {
 	Rule      InputRule
 	WhenAst   *celgo.Ast
 	AssertAst *celgo.Ast
+
+	// pool holds the programs made for the rules this one was compiled with, and at is its place
+	// among them. pool is nil for a value built by hand.
+	pool *programPool
+	at   int
 }
 
 // Violation is a failed custom rule assertion.
@@ -50,4 +55,24 @@ type ScopeIterator interface {
 	EnvOptionsAt(rule InputRule, index int) []celgo.EnvOption
 	// ErrorPath builds the validation issue path for the i-th instance.
 	ErrorPath(rule InputRule, index int) string
+}
+
+// ReusableIterator is a ScopeIterator whose bindings can be pointed at one instance after another, so
+// the engine keeps the programs made with them instead of making them again for each instance.
+type ReusableIterator interface {
+	ScopeIterator
+	// NewBinding returns a binding that is not yet pointed at an instance.
+	NewBinding() Binding
+}
+
+// Binding is a set of runtime functions that work on the instance it was last pointed at. The engine
+// uses one from a single goroutine at a time.
+type Binding interface {
+	// EnvOptions binds the functions, as EnvOptionsAt does.
+	EnvOptions() []celgo.EnvOption
+	// Point points the functions at the i-th instance of rule in iter. It returns false when the
+	// binding was not made for iter's type.
+	Point(iter ScopeIterator, rule InputRule, index int) bool
+	// Clear lets go of the instance: a kept binding must not hold on to a message.
+	Clear()
 }

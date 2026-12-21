@@ -20,6 +20,9 @@ type CompiledHL7Schema struct {
 	Schema        *HL7Schema
 	Registry      *datatypes.Registry
 	CELValidation *CompiledCELValidation // nil when no CEL rules are defined
+
+	// plan is Schema's segments made ready (planSegments); nil for a value built by hand.
+	plan []segmentPlan
 }
 
 // CompiledCELValidation bundles the compiled CEL engine and rule set together.

@@ -27,7 +27,8 @@ func NewEngine(opts ...celgo.EnvOption) (*Engine, error) {
 // Compile parses and type-checks all rules. Call once per schema load.
 func (e *Engine) Compile(rules []InputRule) ([]CompiledRule, error) {
 	var out []CompiledRule
-	for _, r := range rules {
+	pool := &programPool{engine: e, rules: len(rules)}
+	for i, r := range rules {
 		if strings.TrimSpace(r.Assert) == "" {
 			return nil, fmt.Errorf("rule %s: assert expression is required", r.ID)
 		}
@@ -48,7 +49,7 @@ func (e *Engine) Compile(rules []InputRule) ([]CompiledRule, error) {
 		if whenAst != nil && !whenAst.OutputType().IsAssignableType(celgo.BoolType) {
 			return nil, fmt.Errorf("rule %s: when must return bool, got %s", r.ID, whenAst.OutputType())
 		}
-		out = append(out, CompiledRule{Rule: r, WhenAst: whenAst, AssertAst: assertAst})
+		out = append(out, CompiledRule{Rule: r, WhenAst: whenAst, AssertAst: assertAst, pool: pool, at: i})
 	}
 	return out, nil
 }
@@ -72,21 +73,35 @@ func (e *Engine) compileExpr(expr string) (*celgo.Ast, error) {
 func (e *Engine) EvaluateRules(rules []CompiledRule, iter ScopeIterator) ([]Violation, []EvalError) {
 	var violations []Violation
 	var evalErrs []EvalError
-	for _, cr := range rules {
+	reusable, _ := iter.(ReusableIterator)
+	var kept *programs
+	defer func() { kept.release() }()
+	for ri := range rules {
+		cr := &rules[ri]
 		n := iter.IterationCount(cr.Rule)
 		if n == 0 {
 			continue
 		}
+		if reusable != nil && cr.pool != nil && cr.pool.engine == e && (kept == nil || kept.pool != cr.pool) {
+			kept.release()
+			kept = cr.pool.get(reusable)
+		}
 		for i := 0; i < n; i++ {
-			// Extend the base env with per-instance runtime bindings (e.g. live HL7 message
-			// context). This replaces the deprecated celgo.Functions() ProgramOption.
-			boundEnv, err := e.env.Extend(iter.EnvOptionsAt(cr.Rule, i)...)
-			if err != nil {
-				evalErrs = append(evalErrs, EvalError{RuleID: cr.Rule.ID, RuleName: cr.Rule.Name, Expr: "bind", Err: err, Path: iter.ErrorPath(cr.Rule, i), RuleSeverity: cr.Rule.Severity})
-				continue
+			var prgs *rulePrograms
+			if kept != nil && kept.pool == cr.pool && kept.binding.Point(iter, cr.Rule, i) {
+				prgs = kept.of(cr)
+			} else {
+				// Extend the base env with per-instance runtime bindings (e.g. live HL7 message
+				// context). This replaces the deprecated celgo.Functions() ProgramOption.
+				boundEnv, err := e.env.Extend(iter.EnvOptionsAt(cr.Rule, i)...)
+				if err != nil {
+					evalErrs = append(evalErrs, EvalError{RuleID: cr.Rule.ID, RuleName: cr.Rule.Name, Expr: "bind", Err: err, Path: iter.ErrorPath(cr.Rule, i), RuleSeverity: cr.Rule.Severity})
+					continue
+				}
+				prgs = &rulePrograms{env: boundEnv}
 			}
 			if cr.WhenAst != nil {
-				whenPrg, err := boundEnv.Program(cr.WhenAst)
+				whenPrg, err := prgs.when.program(prgs.env, cr.WhenAst)
 				if err != nil {
 					evalErrs = append(evalErrs, EvalError{RuleID: cr.Rule.ID, RuleName: cr.Rule.Name, Expr: "when", Err: err, Path: iter.ErrorPath(cr.Rule, i), RuleSeverity: cr.Rule.Severity})
 					continue
@@ -100,7 +115,7 @@ func (e *Engine) EvaluateRules(rules []CompiledRule, iter ScopeIterator) ([]Viol
 					continue
 				}
 			}
-			assertPrg, err := boundEnv.Program(cr.AssertAst)
+			assertPrg, err := prgs.assert.program(prgs.env, cr.AssertAst)
 			if err != nil {
 				evalErrs = append(evalErrs, EvalError{RuleID: cr.Rule.ID, RuleName: cr.Rule.Name, Expr: "assert", Err: err, Path: iter.ErrorPath(cr.Rule, i), RuleSeverity: cr.Rule.Severity})
 				continue

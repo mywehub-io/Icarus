@@ -9,9 +9,11 @@ func ApplyCSVDefaults(rows []map[string]interface{}, s *CSVSchema) ([]map[string
 	if s == nil {
 		return rows, nil
 	}
-	t := json.NewTransformer()
-	objSchema := s.ToObjectSchema()
+	return applyDefaults(rows, s.ToObjectSchema())
+}
 
+func applyDefaults(rows []map[string]interface{}, objSchema *json.Schema) ([]map[string]interface{}, error) {
+	t := json.NewTransformer()
 	for i, row := range rows {
 		processed, err := t.ApplyDefaults(row, objSchema)
 		if err != nil {
@@ -30,9 +32,11 @@ func StructureCSVRows(rows []map[string]interface{}, s *CSVSchema) ([]map[string
 	if s == nil {
 		return rows, nil
 	}
-	t := json.NewTransformer()
-	objSchema := s.ToObjectSchema()
+	return structureRows(rows, s.ToObjectSchema())
+}
 
+func structureRows(rows []map[string]interface{}, objSchema *json.Schema) ([]map[string]interface{}, error) {
+	t := json.NewTransformer()
 	for i, row := range rows {
 		structured, err := t.StructureData(row, objSchema)
 		if err != nil {

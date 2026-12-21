@@ -628,9 +628,7 @@ func TestValidator_PatternCompiledOnce(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	n := 0
-	v.patterns.Range(func(_, _ interface{}) bool { n++; return true })
-	if n != 1 {
+	if n := len(*v.patterns.Load()); n != 1 {
 		t.Fatalf("%d cached patterns, want 1", n)
 	}
 	first, _ := v.compilePattern("^[a-z]+$")

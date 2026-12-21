@@ -17,6 +17,8 @@ type MatchedSegment struct {
 	MessageSegmentIndex int
 	Segment             *Segment
 	SchemaDef           *HL7SegmentDef
+
+	plan *segmentPlan // SchemaDef made ready; nil for a value built by hand
 }
 
 // MatchResult holds the result of structure matching.
@@ -100,7 +102,15 @@ func MatchMessage(msg *Message, compiled *CompiledHL7Schema) MatchResult {
 		})
 		return result
 	}
-	msgIdx, errs := matchSegments(msg, 0, compiled.Schema.Segments, &result, 0)
+	plan := compiled.plan
+	if plan == nil {
+		plan = planSegments(compiled.Schema.Segments, 0)
+	}
+	result.Matched = make([]MatchedSegment, 0, len(msg.Segments))
+	msgIdx, errs := matchSegments(msg, 0, plan, &result, 0)
+	if len(result.Matched) == 0 {
+		result.Matched = nil
+	}
 	if msgIdx < len(msg.Segments) {
 		occurrences := make(map[string]int)
 		for i := msgIdx; i < len(msg.Segments); i++ {
@@ -125,7 +135,7 @@ func MatchMessage(msg *Message, compiled *CompiledHL7Schema) MatchResult {
 }
 
 // matchSegments matches a message segment stream to a schema segment list.
-func matchSegments(msg *Message, msgIdx int, schemaSegs []HL7SegmentDef, result *MatchResult, depth int) (int, []ValidationError) {
+func matchSegments(msg *Message, msgIdx int, schemaSegs []segmentPlan, result *MatchResult, depth int) (int, []ValidationError) {
 	if depth > maxMatchDepth {
 		return msgIdx, []ValidationError{{
 			Path:    "schema",
@@ -135,22 +145,16 @@ func matchSegments(msg *Message, msgIdx int, schemaSegs []HL7SegmentDef, result 
 	}
 	var errs []ValidationError
 	for si := range schemaSegs {
-		def := &schemaSegs[si]
+		p := &schemaSegs[si]
+		def, maxRep := p.def, p.maxRep
 		if def.IsGroup {
-			maxRep := parseRptMax(def.Rpt)
-			if trim(def.Rpt) == "" {
-				maxRep = 1 << 30
-			} else if maxRep == 0 {
-				maxRep = 1
-			}
 			rep := 0
-			nested := derefSegmentDefs(def.Segments)
-			canStart := computeGroupStart(nested)
 			for rep < maxRep {
-				if msgIdx < len(msg.Segments) && !canStart[msg.Segments[msgIdx].Name] {
+				// Past the last segment nothing can match, so there is no further repeat.
+				if msgIdx >= len(msg.Segments) || !p.canStart[msg.Segments[msgIdx].Name] {
 					break
 				}
-				nextIdx, groupErrs := matchSegments(msg, msgIdx, nested, result, depth+1)
+				nextIdx, groupErrs := matchSegments(msg, msgIdx, p.nested, result, depth+1)
 				if nextIdx == msgIdx {
 					break
 				}
@@ -161,7 +165,7 @@ func matchSegments(msg *Message, msgIdx int, schemaSegs []HL7SegmentDef, result 
 					break
 				}
 			}
-			if isRequired(def.Usage) && rep == 0 {
+			if p.required && rep == 0 {
 				errs = append(errs, ValidationError{
 					Path:    "segments." + def.Name,
 					Message: "required group must appear at least once",
@@ -175,7 +179,10 @@ func matchSegments(msg *Message, msgIdx int, schemaSegs []HL7SegmentDef, result 
 			msgIdx++
 		}
 
-		minRep, maxRep := segmentRep(def.Usage, def.Rpt)
+		minRep := 0
+		if p.required {
+			minRep = 1
+		}
 
 		// Required schema position: the next segment is not this definition.
 		// If the segment cannot match any *later* schema node, consume it as unexpected
@@ -203,9 +210,7 @@ func matchSegments(msg *Message, msgIdx int, schemaSegs []HL7SegmentDef, result 
 			available++
 		}
 
-		reserve := computeReserve(schemaSegs[si+1:], def.Name)
-
-		canConsume := available - reserve
+		canConsume := available - p.reserve
 		if canConsume < 0 {
 			canConsume = 0
 		}
@@ -219,6 +224,7 @@ func matchSegments(msg *Message, msgIdx int, schemaSegs []HL7SegmentDef, result 
 				MessageSegmentIndex: msgIdx,
 				Segment:             &msg.Segments[msgIdx],
 				SchemaDef:           def,
+				plan:                p,
 			})
 			consumed++
 			msgIdx++
@@ -233,7 +239,7 @@ func matchSegments(msg *Message, msgIdx int, schemaSegs []HL7SegmentDef, result 
 
 		if depth == 0 {
 			uncaptured := available - consumed
-			trueExcess := uncaptured - reserve
+			trueExcess := uncaptured - p.reserve
 			if trueExcess > 0 {
 				for i := 0; i < trueExcess; i++ {
 					msgIdx++
@@ -308,28 +314,20 @@ func trim(s string) string { return strings.TrimSpace(s) }
 
 // segmentNameInLaterDefs reports whether name appears as a leaf segment in schemaSegs
 // strictly after index afterIdx (groups are searched recursively).
-func segmentNameInLaterDefs(schemaSegs []HL7SegmentDef, afterIdx int, name string) bool {
+func segmentNameInLaterDefs(schemaSegs []segmentPlan, afterIdx int, name string) bool {
 	for i := afterIdx + 1; i < len(schemaSegs); i++ {
-		if segmentDefContainsName(&schemaSegs[i], name) {
+		if segmentPlanContainsName(&schemaSegs[i], name) {
 			return true
 		}
 	}
 	return false
 }
 
-func segmentDefContainsName(def *HL7SegmentDef, name string) bool {
-	if def == nil {
-		return false
+func segmentPlanContainsName(p *segmentPlan, name string) bool {
+	if p.def.IsGroup {
+		return segmentNameInLaterDefs(p.nested, -1, name)
 	}
-	if def.IsGroup {
-		for _, child := range derefSegmentDefs(def.Segments) {
-			if segmentDefContainsName(&child, name) {
-				return true
-			}
-		}
-		return false
-	}
-	return def.Name == name
+	return p.def.Name == name
 }
 
 // segmentPathAt returns a path like "OBX" or "OBX[2]" for the segment at msgIdx (1-based index per name).
