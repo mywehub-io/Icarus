@@ -39,6 +39,10 @@ type Dispatch struct {
 	BudgetMs       int64  `json:"budgetMs"`      // the engine uses min(this, hard cap)
 	ArchiveFormat  int    `json:"archiveFormat"` // 2, the only result archive format
 	Checkpoints    bool   `json:"checkpoints"`   // true when the engine checkpoints
+	// CheckpointDocuments is true when the engine may list a node in its checkpoint pointer by its
+	// output document (CheckpointFormatDocuments) instead of writing a per-node archive. Zeus sets it,
+	// with Checkpoints, when every live pod of the runner lists that format.
+	CheckpointDocuments bool `json:"checkpointDocuments,omitempty"`
 	// Engine is EngineNative when the native segment engine runs the segment; empty means stage 1
 	// (empty is refused once stage 1 is removed).
 	Engine          string                `json:"engine,omitempty"`
