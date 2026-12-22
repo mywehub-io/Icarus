@@ -11,11 +11,11 @@ import (
 
 // ValidateMatchResult runs field-level validation on matched segments.
 func ValidateMatchResult(match MatchResult, msg *Message, collectAll bool, reg *datatypes.Registry) []ValidationError {
-	var errs []ValidationError
 	version := ""
 	if msg != nil {
 		version = strings.TrimSpace(msg.Get("MSH-12"))
 	}
+	v := fieldValidator{msg: msg, types: typesOf(reg, version)}
 
 	// Count how many times each segment name appears in match.Matched so we can
 	// include an instance suffix (e.g. "DG1[2]-6") whenever a segment repeats.
@@ -37,28 +37,24 @@ func ValidateMatchResult(match MatchResult, msg *Message, collectAll bool, reg *
 		instance := segInstance[name]
 		total := segCount[name]
 
-		// segPrefix produces "SEG" for single-occurrence segments and "SEG[N]" for
-		// repeated ones, matching the path style used by CEL violation paths.
-		segPrefix := name
+		// The path is "SEG" for a single-occurrence segment and "SEG[N]" for a repeated one,
+		// matching the path style used by CEL violation paths.
+		at := position{segment: name}
 		if total > 1 {
-			segPrefix = fmt.Sprintf("%s[%d]", name, instance)
+			at.instance = instance
 		}
 
-		for fi := range m.SchemaDef.Fields {
-			fdef := &m.SchemaDef.Fields[fi]
-			fieldErrs := validateField(m.Segment, fdef, segPrefix, msg, reg, version)
-			for _, e := range fieldErrs {
-				errs = append(errs, e)
-				if !collectAll {
-					return errs
-				}
-			}
-		}
+		var fields []fieldPlan
 		maxFieldNum := 0
-		for _, fdef := range m.SchemaDef.Fields {
-			n := parseFieldNumberFromPosition(fdef.Position)
-			if n > maxFieldNum {
-				maxFieldNum = n
+		if m.plan != nil && m.plan.def == m.SchemaDef {
+			fields, maxFieldNum = m.plan.fields, m.plan.maxFieldNum
+		} else {
+			fields, maxFieldNum = planFields(m.SchemaDef.Fields)
+		}
+		for fi := range fields {
+			v.validateField(m.Segment, &fields[fi], at)
+			if !collectAll && len(v.errs) > 0 {
+				return v.errs[:1:1]
 			}
 		}
 		for fn := maxFieldNum + 1; fn <= len(m.Segment.Fields); fn++ {
@@ -66,17 +62,25 @@ func ValidateMatchResult(match MatchResult, msg *Message, collectAll bool, reg *
 			if !ok || isFieldEffectivelyEmpty(f) {
 				continue
 			}
-			errs = append(errs, ValidationError{
-				Path:    fmt.Sprintf("%s-%d", segPrefix, fn),
-				Message: "segment has more fields than schema allows",
-				Code:    "HL7_EXTRA_FIELD",
-			})
+			at.field = fn
+			v.fail(at, "segment has more fields than schema allows", "HL7_EXTRA_FIELD")
 			if !collectAll {
-				return errs
+				return v.errs
 			}
 		}
 	}
-	return errs
+	return v.errs
+}
+
+// fieldValidator checks the fields of one message, collecting what is wrong with them.
+type fieldValidator struct {
+	msg   *Message
+	types *typeTable
+	errs  []ValidationError
+}
+
+func (v *fieldValidator) fail(at position, message, code string) {
+	v.errs = append(v.errs, ValidationError{Path: at.String(), Message: message, Code: code})
 }
 
 func isFieldEffectivelyEmpty(f Field) bool {
@@ -99,86 +103,63 @@ func repetitionHasNonEmptyValue(rep Repetition) bool {
 	return false
 }
 
-func validateField(seg *Segment, fdef *HL7FieldDef, segName string, msg *Message, reg *datatypes.Registry, version string) []ValidationError {
-	var errs []ValidationError
-	fieldNum := parseFieldNumberFromPosition(fdef.Position)
-	if fieldNum <= 0 {
-		return errs
-	}
-	path := fmt.Sprintf("%s-%d", segName, fieldNum)
-	f, ok := seg.FieldAt(fieldNum)
+// validateField checks one field of a segment, whose position but for the field is at.
+func (v *fieldValidator) validateField(seg *Segment, p *fieldPlan, at position) {
+	at.field = p.num
+	f, ok := seg.FieldAt(p.num)
 	if !ok {
-		if isRequired(fdef.Usage) {
-			errs = append(errs, ValidationError{
-				Path: path, Message: "required field missing", Code: "HL7_MISSING_REQUIRED",
-			})
+		if p.required {
+			v.fail(at, "required field missing", "HL7_MISSING_REQUIRED")
 		}
-		return errs
+		return
 	}
-	usageField := strings.ToUpper(strings.TrimSpace(fdef.Usage))
-	if usageField == UsageNotUsed || usageField == UsageWithdrawn {
-		for _, rep := range f.Repetitions {
-			if repetitionHasNonEmptyValue(rep) {
-				errs = append(errs, ValidationError{
-					Path: path, Message: "field must not be present or must be empty (X/W)", Code: "HL7_NOT_USED",
-				})
-				break // one error per field is sufficient
-			}
-		}
+	if p.notUsed && !isFieldEffectivelyEmpty(f) {
+		v.fail(at, "field must not be present or must be empty (X/W)", "HL7_NOT_USED")
 	}
-	if strings.ToUpper(strings.TrimSpace(fdef.Usage)) == UsageRequired {
-		if isFieldEffectivelyEmpty(f) {
-			errs = append(errs, ValidationError{
-				Path: path, Message: "required field must be non-empty", Code: "HL7_REQUIRED",
-			})
-		}
+	if p.required && isFieldEffectivelyEmpty(f) {
+		v.fail(at, "required field must be non-empty", "HL7_REQUIRED")
 	}
-	maxRep := parseRptMax(fdef.Rpt)
-	if strings.TrimSpace(fdef.Rpt) != "" && maxRep > 0 && len(f.Repetitions) > maxRep {
-		errs = append(errs, ValidationError{
-			Path: path, Message: fmt.Sprintf("field has %d repetitions, max allowed is %s", len(f.Repetitions), fdef.Rpt), Code: "HL7_REPETITION_VIOLATION",
-		})
+	if p.maxRep > 0 && len(f.Repetitions) > p.maxRep {
+		v.fail(at, fmt.Sprintf("field has %d repetitions, max allowed is %s", len(f.Repetitions), p.def.Rpt), "HL7_REPETITION_VIOLATION")
 	}
 	// MSH-2 encoding length is message-defined (4 or 5 chars); skip schema length check.
-	isMSH2 := segName == "MSH" && fieldNum == 2
-	if fdef.Length > 0 && !isMSH2 {
-		for ri, rep := range f.Repetitions {
+	isMSH2 := at.segment == "MSH" && at.instance == 0 && p.num == 2
+	if maxLen := p.def.Length; maxLen > 0 && !isMSH2 {
+		for ri := range f.Repetitions {
+			rep := &f.Repetitions[ri]
+			if maxTextLen(rep) <= maxLen {
+				continue
+			}
 			// Use message-specific delimiters when joining components, not the default '^'.
-			val := truncateAtMarker(repetitionStringWithDelimiters(rep, msg), msg)
-			if utf8.RuneCountInString(val) > fdef.Length {
-				p := path
-				if len(f.Repetitions) > 1 {
-					p = fmt.Sprintf("%s(%d)", path, ri+1)
-				}
-				errs = append(errs, ValidationError{
-					Path: p, Message: fmt.Sprintf("length %d exceeds maximum %d", utf8.RuneCountInString(val), fdef.Length), Code: "HL7_LENGTH",
-				})
+			val := truncateAtMarker(repetitionStringWithDelimiters(*rep, v.msg), v.msg)
+			if n := utf8.RuneCountInString(val); n > maxLen {
+				v.fail(at.repeat(ri, len(f.Repetitions)), fmt.Sprintf("length %d exceeds maximum %d", n, maxLen), "HL7_LENGTH")
 			}
 		}
 	}
-	// TODO(terminology): fdef.TableID carries the HL7 table identifier (e.g. "0076", "0085").
-	// Value-set validation against these tables requires an external terminology service.
-	// When that service is available, add a check here:
-	//   if fdef.TableID != nil && !terminology.IsInTable(*fdef.TableID, fieldRawValue) { … }
+	for ri := range f.Repetitions {
+		v.validateDataType(p.dataType, &f.Repetitions[ri], at.repeat(ri, len(f.Repetitions)))
+	}
+}
 
-	effectiveType := fdef.DataType
-	if strings.ToUpper(fdef.DataType) == "VARIES" {
-		// KNOWN LIMITATION: VARIES fields (e.g. OBX-5) carry a runtime type declared
-		// in a sibling field (e.g. OBX-2). Resolving that at validation time requires
-		// passing the live message into schema validation, which is not yet done.
-		// Until then, VARIES is treated as ST (free-text string) so at least length
-		// checks still apply. Use CEL validateAs('OBX-5', msg('OBX-2')) for
-		// proper per-message type enforcement.
-		effectiveType = "ST"
+// repeat is the position of the field's repetition i of n, which is named only when there are several.
+func (p position) repeat(i, n int) position {
+	if n > 1 {
+		p.rep = i + 1
 	}
-	for ri, rep := range f.Repetitions {
-		repPath := path
-		if len(f.Repetitions) > 1 {
-			repPath = fmt.Sprintf("%s(%d)", path, ri+1)
+	return p
+}
+
+// maxTextLen is at least the number of characters in the repetition's text, found without joining it.
+func maxTextLen(rep *Repetition) int {
+	n := 0
+	for i := range rep.Components {
+		n++ // the separator before the next component
+		for _, sc := range rep.Components[i].Subcomponents {
+			n += 1 + len(sc.Value)
 		}
-		errs = append(errs, validateDataType(effectiveType, rep, repPath, fdef.Length, msg, reg, version)...)
 	}
-	return errs
+	return n
 }
 
 func parseFieldNumberFromPosition(position string) int {

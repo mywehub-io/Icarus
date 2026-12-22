@@ -60,9 +60,6 @@ const FiredKey = "@fired"
 // When the only key for the node is "nodeId-/" (root key, path ""), returns that value as the node data
 // (map as-is, or wrapped as map[""] for arrays) so stage-object and similar single-blob outputs are correct.
 func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[string]interface{} {
-	result := make(map[string]interface{})
-	prefix := nodeID + "-/"
-
 	// Root key "nodeId-/" (path "") holds the whole payload for single-output nodes (e.g. stage object).
 	var rootValue interface{}
 	// The node's fired set ("nodeId-/@fired", written by Elysium) sits beside the root key without making
@@ -70,19 +67,15 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 	var firedSet interface{}
 	hasFired := false
 
-	// First pass: collect all keys and determine array sizes to pre-allocate
-	arraySizes := make(map[string]int)
-	keysToProcess := make([]struct {
-		path  string
-		value interface{}
-	}, 0, len(flatOutput)/2)
+	// First pass: count the node's keys and find array sizes to pre-allocate
+	var arraySizes map[string]int
+	fields := 0
 
 	for key, value := range flatOutput {
-		if !strings.HasPrefix(key, prefix) {
+		pathWithIndex, ok := nodePath(key, nodeID)
+		if !ok {
 			continue
 		}
-
-		pathWithIndex := key[len(prefix):]
 		if pathWithIndex == "" {
 			rootValue = value
 			continue
@@ -91,40 +84,28 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 			firedSet, hasFired = value, true
 			continue
 		}
+		fields++
 
-		keysToProcess = append(keysToProcess, struct {
-			path  string
-			value interface{}
-		}{pathWithIndex, value})
-
-		// Detect array fields and track max index for pre-allocation (optimized)
-		bracketIdx := -1
-		for i := 0; i < len(pathWithIndex); i++ {
-			if pathWithIndex[i] == '[' {
-				bracketIdx = i
-				break
-			}
+		// Detect array fields and track max index for pre-allocation
+		bracketIdx := strings.IndexByte(pathWithIndex, '[')
+		if bracketIdx <= 0 {
+			continue
 		}
-		if bracketIdx > 0 {
-			fieldName := pathWithIndex[:bracketIdx]
-			// Find closing bracket
-			closeBracketIdx := -1
-			for i := bracketIdx + 1; i < len(pathWithIndex); i++ {
-				if pathWithIndex[i] == ']' {
-					closeBracketIdx = i
-					break
-				}
+		digits, _, closed := strings.Cut(pathWithIndex[bracketIdx+1:], "]")
+		if !closed {
+			continue
+		}
+		fieldName := pathWithIndex[:bracketIdx]
+		if index, ok := parseIndex(digits); ok && index+1 > arraySizes[fieldName] {
+			if arraySizes == nil {
+				arraySizes = make(map[string]int)
 			}
-			if closeBracketIdx > bracketIdx {
-				if index, ok := parseIndex(pathWithIndex[bracketIdx+1 : closeBracketIdx]); ok && index+1 > arraySizes[fieldName] {
-					arraySizes[fieldName] = index + 1
-				}
-			}
+			arraySizes[fieldName] = index + 1
 		}
 	}
 
 	// Only root key "nodeId-/": return payload as node data (map as-is, or under "" for array/scalar).
-	if rootValue != nil && len(keysToProcess) == 0 {
+	if rootValue != nil && fields == 0 {
 		out := map[string]interface{}{"": rootValue}
 		if m, ok := rootValue.(map[string]interface{}); ok {
 			out = m
@@ -139,8 +120,12 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 		}
 		return out
 	}
+	result := make(map[string]interface{})
 	if hasFired {
 		result[FiredKey] = firedSet
+	}
+	if fields == 0 {
+		return result
 	}
 
 	// Pre-allocate arrays to avoid O(n²) resizing
@@ -149,11 +134,21 @@ func ExtractNodeData(flatOutput map[string]interface{}, nodeID string) map[strin
 	}
 
 	// Second pass: set values using pre-allocated arrays
-	for _, item := range keysToProcess {
-		setValueWithIndices(result, item.path, item.value)
+	for key, value := range flatOutput {
+		if path, ok := nodePath(key, nodeID); ok && path != FiredKey {
+			setValueWithIndices(result, path, value)
+		}
 	}
 
 	return result
+}
+
+// nodePath is what follows "nodeId-/" in one of the node's flat keys. ok is false for another key.
+func nodePath(key, nodeID string) (path string, ok bool) {
+	if len(key) < len(nodeID)+2 || key[len(nodeID)] != '-' || key[len(nodeID)+1] != '/' || key[:len(nodeID)] != nodeID {
+		return "", false
+	}
+	return key[len(nodeID)+2:], true
 }
 
 // setValueWithIndices sets a value in a nested structure, handling array indices.
@@ -167,18 +162,12 @@ func setValueWithIndices(result map[string]interface{}, path string, value inter
 	// No length cap: a path of any length is a real field (a 1,000-character key is valid JSON). Recursion
 	// cannot run away: each recursive call below takes "name[i]" (at least 3 bytes) off the front of the
 	// path, so the depth is at most len(path)/3 — the nesting the flattener already walked to build it.
-	// Find the first [index] notation (manual search - faster than strings.Index)
-	bracketIdx := -1
-	for i := 0; i < len(path); i++ {
-		if path[i] == '[' {
-			bracketIdx = i
-			break
-		}
-	}
+	// Find the first [index] notation
+	bracketIdx := strings.IndexByte(path, '[')
 
 	if bracketIdx < 0 {
 		// No index - simple nested path
-		setNestedValue(result, "/"+path, value)
+		setNestedValue(result, path, value)
 		return
 	}
 
@@ -190,20 +179,14 @@ func setValueWithIndices(result map[string]interface{}, path string, value inter
 	// Extract the field name before the index
 	fieldName := path[:bracketIdx]
 
-	// Find the closing ] (manual search)
-	closeBracketIdx := -1
-	for i := bracketIdx + 1; i < len(path); i++ {
-		if path[i] == ']' {
-			closeBracketIdx = i
-			break
-		}
-	}
-	if closeBracketIdx < 0 {
+	// Find the closing ]
+	digits, remainingPath, closed := strings.Cut(path[bracketIdx+1:], "]")
+	if !closed {
 		// Malformed - skip
 		return
 	}
 
-	index, ok := parseIndex(path[bracketIdx+1 : closeBracketIdx])
+	index, ok := parseIndex(digits)
 	if !ok {
 		return // a malformed or out-of-range index: the key is skipped
 	}
@@ -229,7 +212,6 @@ func setValueWithIndices(result map[string]interface{}, path string, value inter
 	}
 
 	// Check if there's more path after the index
-	remainingPath := path[closeBracketIdx+1:]
 	remainingPath = strings.TrimPrefix(remainingPath, "/")
 
 	if remainingPath == "" {
@@ -271,38 +253,28 @@ func setValueWithIndices(result map[string]interface{}, path string, value inter
 	setValueWithIndices(itemMap, remainingPath, value)
 }
 
-// setNestedValue sets a value in a nested map structure using a path like "/payload" or "/data/field".
-// Creates intermediate maps as needed.
+// setNestedValue sets a value in a nested map structure using a path like "payload" or "data/field",
+// skipping empty steps. Creates intermediate maps as needed.
 func setNestedValue(m map[string]interface{}, path string, value interface{}) {
-	path = strings.TrimPrefix(path, "/")
-	if path == "" {
-		return
-	}
-
-	parts := strings.Split(path, "/")
 	current := m
-
-	for i, part := range parts {
+	for more := true; more; {
+		var part string
+		part, path, more = strings.Cut(path, "/")
 		if part == "" {
 			continue
 		}
-
-		if i == len(parts)-1 {
+		if !more {
 			// Last part - set the value
 			current[part] = value
-		} else {
-			// Intermediate part - create nested map if needed
-			if current[part] == nil {
-				current[part] = make(map[string]interface{})
-			}
-			if nextMap, ok := current[part].(map[string]interface{}); ok {
-				current = nextMap
-			} else {
-				// Path conflict - existing value is not a map, can't create nested structure
-				// Overwrite with new map structure
-				current[part] = make(map[string]interface{})
-				current = current[part].(map[string]interface{})
-			}
+			return
 		}
+		// Intermediate part - descend into its map, making one if there is none or if the existing value
+		// is not a map (a path conflict)
+		next, ok := current[part].(map[string]interface{})
+		if !ok || next == nil {
+			next = make(map[string]interface{})
+			current[part] = next
+		}
+		current = next
 	}
 }

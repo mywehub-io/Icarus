@@ -70,7 +70,7 @@ type WriteBehind struct {
 
 // wbFile is one path written through the store.
 type wbFile struct {
-	data      []byte // nil once landed, or for a streamed file
+	data      chunks // nil once landed, or for a streamed file
 	ref       fileref.FileRef
 	done      chan struct{} // closed once durable or failed
 	err       error
@@ -109,7 +109,7 @@ func (w *WriteBehind) check(path string) error {
 }
 
 // buffered returns the bytes held for path, if a closed file still holds them.
-func (w *WriteBehind) buffered(path string) ([]byte, bool) {
+func (w *WriteBehind) buffered(path string) (chunks, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	f, ok := w.files[path]
@@ -123,7 +123,7 @@ func (w *WriteBehind) buffered(path string) ([]byte, bool) {
 // previous node wrote before its upload lands.
 func (w *WriteBehind) Open(ctx context.Context, ref fileref.FileRef) (io.ReadCloser, error) {
 	if data, ok := w.buffered(ref.Path); ok {
-		return io.NopCloser(bytes.NewReader(data)), nil
+		return io.NopCloser(data.reader()), nil
 	}
 	return w.inner.Open(ctx, ref)
 }
@@ -138,7 +138,7 @@ func (w *WriteBehind) OpenToDisk(ctx context.Context, ref fileref.FileRef, dir s
 	if err != nil {
 		return "", fmt.Errorf("filestore: create temp file: %w", err)
 	}
-	_, werr := f.Write(data)
+	werr := data.writeTo(f)
 	cerr := f.Close()
 	if werr == nil {
 		werr = cerr
@@ -200,7 +200,7 @@ func (w *WriteBehind) setPending(delta int64) {
 }
 
 // commitBuffered records a closed buffered file and queues its upload.
-func (w *WriteBehind) commitBuffered(ctx context.Context, ref fileref.FileRef, data []byte) {
+func (w *WriteBehind) commitBuffered(ctx context.Context, ref fileref.FileRef, data chunks) {
 	f := &wbFile{data: data, ref: ref, done: make(chan struct{})}
 	w.mu.Lock()
 	w.files[ref.Path] = f
@@ -258,7 +258,7 @@ func (w *WriteBehind) upload(ctx context.Context, f *wbFile) {
 func (w *WriteBehind) landed(f *wbFile, err error) {
 	w.mu.Lock()
 	f.err = err
-	size := int64(len(f.data))
+	size := f.data.size()
 	f.data = nil
 	w.inMemory -= size
 	w.mu.Unlock()
@@ -266,12 +266,12 @@ func (w *WriteBehind) landed(f *wbFile, err error) {
 	close(f.done)
 }
 
-func (w *WriteBehind) put(ctx context.Context, ref fileref.FileRef, data []byte) error {
+func (w *WriteBehind) put(ctx context.Context, ref fileref.FileRef, data chunks) error {
 	iw, err := w.inner.Create(ctx, ref.Path, ref.ContentType, ref.FileName)
 	if err != nil {
 		return err
 	}
-	if _, err := iw.Write(data); err != nil {
+	if err := data.writeTo(iw); err != nil {
 		_ = iw.Abort()
 		return fmt.Errorf("filestore: upload %s: %w", ref.Path, err)
 	}
@@ -366,6 +366,60 @@ func (w *WriteBehind) Landed(path string) <-chan error {
 	return out
 }
 
+// chunks is a file's bytes in the pieces they were buffered in. One growing buffer would copy the
+// file each time it doubled, and could keep twice its size until the upload lands.
+type chunks [][]byte
+
+// A chunk after the first is as large as what is held already, within these bounds.
+const (
+	minChunk = 4 << 10
+	maxChunk = 1 << 20
+)
+
+// add copies p in: into the last chunk's free space, then into a new chunk. The first chunk is
+// exactly p, since most files come in one write.
+func (c chunks) add(p []byte) chunks {
+	size := len(p)
+	if n := len(c); n > 0 {
+		last := c[n-1]
+		fit := min(cap(last)-len(last), len(p))
+		c[n-1], p = append(last, p[:fit]...), p[fit:]
+		size = max(len(p), int(min(max(c.size(), minChunk), maxChunk)))
+	}
+	if len(p) == 0 {
+		return c
+	}
+	return append(c, append(make([]byte, 0, size), p...))
+}
+
+func (c chunks) size() int64 {
+	var n int64
+	for _, b := range c {
+		n += int64(len(b))
+	}
+	return n
+}
+
+func (c chunks) reader() io.Reader {
+	if len(c) == 1 {
+		return bytes.NewReader(c[0])
+	}
+	parts := make([]io.Reader, len(c))
+	for i, b := range c {
+		parts[i] = bytes.NewReader(b)
+	}
+	return io.MultiReader(parts...)
+}
+
+func (c chunks) writeTo(w io.Writer) error {
+	for _, b := range c {
+		if _, err := w.Write(b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // wbWriter buffers one file, switching to a streamed upload past the bounds.
 type wbWriter struct {
 	store       *WriteBehind
@@ -374,7 +428,7 @@ type wbWriter struct {
 	contentType string
 	fileName    string
 
-	buf      bytes.Buffer
+	buf      chunks
 	reserved int64
 	stream   Writer // set once the file streams
 	n        int64
@@ -397,7 +451,7 @@ func (b *wbWriter) Write(p []byte) (int, error) {
 		}
 		return n, err
 	}
-	next := int64(b.buf.Len()) + int64(len(p))
+	next := b.reserved + int64(len(p)) // reserved is what buf holds
 	if next > b.store.opts.MaxFileBytes || !b.store.reserve(int64(len(p))) {
 		if err := b.switchToStream(); err != nil {
 			b.err = err
@@ -406,9 +460,9 @@ func (b *wbWriter) Write(p []byte) (int, error) {
 		return b.Write(p)
 	}
 	b.reserved += int64(len(p))
-	n, _ := b.buf.Write(p)
-	b.n += int64(n)
-	return n, nil
+	b.buf = b.buf.add(p)
+	b.n += int64(len(p))
+	return len(p), nil
 }
 
 // switchToStream starts the wrapped store's upload, hands it what is buffered and frees the buffer.
@@ -417,15 +471,15 @@ func (b *wbWriter) switchToStream() error {
 	if err != nil {
 		return err
 	}
-	if b.buf.Len() > 0 {
-		if _, err := s.Write(b.buf.Bytes()); err != nil {
+	if len(b.buf) > 0 {
+		if err := b.buf.writeTo(s); err != nil {
 			_ = s.Abort()
 			return err
 		}
 	}
 	b.store.release(b.reserved)
 	b.reserved = 0
-	b.buf = bytes.Buffer{}
+	b.buf = nil
 	b.stream = s
 	return nil
 }
@@ -449,7 +503,7 @@ func (b *wbWriter) Close() (fileref.FileRef, error) {
 	}
 	ref := fileref.FileRef{Path: b.path, Size: b.n, ContentType: b.contentType, FileName: b.fileName}
 	// The reservation moves to the queued upload; landed releases it.
-	b.store.commitBuffered(b.ctx, ref, b.buf.Bytes())
+	b.store.commitBuffered(b.ctx, ref, b.buf)
 	return ref, nil
 }
 
@@ -460,7 +514,7 @@ func (b *wbWriter) abortOpen() {
 	}
 	b.store.release(b.reserved)
 	b.reserved = 0
-	b.buf = bytes.Buffer{}
+	b.buf = nil
 }
 
 // Abort discards the file. Before Close it drops the buffer, or aborts the streamed upload. After a

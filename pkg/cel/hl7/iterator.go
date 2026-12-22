@@ -82,6 +82,41 @@ func inferScopeFromExprs(when, assert string) (scope string, tiedSegs []string) 
 	return "", tied
 }
 
+// inferredScopes keeps what inferScopeFromExprs gave for a rule's expressions, which are the schema's
+// text and so the same for every message. Bounded; it starts again empty when full.
+var (
+	inferredMu     sync.RWMutex
+	inferredScopes = map[ruleText]inferredScope{}
+)
+
+const maxInferredScopes = 1024
+
+type ruleText struct{ when, assert string }
+
+type inferredScope struct {
+	scope string
+	tied  []string
+}
+
+// scopeOf is inferScopeFromExprs, worked out once for each rule. The caller must not change tied.
+func scopeOf(when, assert string) (scope string, tied []string) {
+	key := ruleText{when, assert}
+	inferredMu.RLock()
+	s, ok := inferredScopes[key]
+	inferredMu.RUnlock()
+	if ok {
+		return s.scope, s.tied
+	}
+	s.scope, s.tied = inferScopeFromExprs(when, assert)
+	inferredMu.Lock()
+	if len(inferredScopes) >= maxInferredScopes {
+		clear(inferredScopes)
+	}
+	inferredScopes[key] = s
+	inferredMu.Unlock()
+	return s.scope, s.tied
+}
+
 // pickByMessageInstances selects from candidates the segment with the most
 // instances in msg. Alphabetical order breaks equal-count ties for determinism.
 // Returns the first candidate alphabetically when msg is nil.
@@ -130,6 +165,25 @@ func bindMessage(msg *hl7msg.Message, scopeSeg string, instanceIdx0 int, reg *da
 	return hl7EnvOptions(ctx)
 }
 
+// EnvOptions implements icel.Binding.
+func (ctx *bindCtx) EnvOptions() []celgo.EnvOption { return hl7EnvOptions(ctx) }
+
+// Point implements icel.Binding.
+func (ctx *bindCtx) Point(iter icel.ScopeIterator, rule icel.InputRule, index int) bool {
+	it, ok := iter.(*HL7ScopeIterator)
+	if !ok {
+		return false
+	}
+	if ctx.msg == nil || ctx.msg != it.Msg {
+		*ctx = *newBindCtx(it.Msg, "", 0, it.Reg)
+	}
+	ctx.scopeSeg, ctx.instanceIdx0 = strings.TrimSpace(it.scope(rule)), index
+	return true
+}
+
+// Clear implements icel.Binding.
+func (ctx *bindCtx) Clear() { *ctx = bindCtx{} }
+
 // ─── iterator ─────────────────────────────────────────────────────────────────
 
 // HL7ScopeIterator implements icel.ScopeIterator for HL7 messages.
@@ -150,7 +204,10 @@ type HL7ScopeIterator struct {
 	scopeCache sync.Map // rule.ID → string
 }
 
-var _ icel.ScopeIterator = (*HL7ScopeIterator)(nil)
+var _ icel.ReusableIterator = (*HL7ScopeIterator)(nil)
+
+// NewBinding implements icel.ReusableIterator.
+func (it *HL7ScopeIterator) NewBinding() icel.Binding { return &bindCtx{} }
 
 // scope returns the fully-resolved iteration segment for rule, computing and
 // caching on first call.
@@ -158,7 +215,7 @@ func (it *HL7ScopeIterator) scope(rule icel.InputRule) string {
 	if v, ok := it.scopeCache.Load(rule.ID); ok {
 		return v.(string)
 	}
-	s, tiedSegs := inferScopeFromExprs(rule.When, rule.Assert)
+	s, tiedSegs := scopeOf(rule.When, rule.Assert)
 	if s == "" && len(tiedSegs) > 0 {
 		// Expression-level tie: use message instance counts to break it so
 		// the most-repeating segment drives iteration (maximum coverage).

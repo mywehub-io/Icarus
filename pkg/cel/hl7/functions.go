@@ -21,7 +21,12 @@ import (
 // avoids repeated compilation on every rule evaluation.
 var compiledPatternCache sync.Map // string → *regexp2.Regexp
 
-func stringVal(v ref.Val) string { return fmt.Sprint(v.Value()) }
+func stringVal(v ref.Val) string {
+	if s, ok := v.(celtypes.String); ok {
+		return string(s)
+	}
+	return fmt.Sprint(v.Value())
+}
 
 func msgGet(ctx *bindCtx, loc string) string {
 	if ctx.msg == nil {

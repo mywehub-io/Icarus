@@ -182,7 +182,7 @@ func (t *Transformer) structureValue(data interface{}, prop *Property, createMis
 			return obj, nil
 		}
 
-		structured := make(map[string]interface{})
+		structured := make(map[string]interface{}, min(len(obj), len(prop.Properties)))
 
 		for propName, propDef := range prop.Properties {
 			if value, exists := obj[propName]; exists {

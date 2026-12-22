@@ -23,8 +23,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"math"
 	"strconv"
+
+	"github.com/wehubfusion/Icarus/internal/plainjson"
 )
 
 // Unmarshal decodes b like json.Unmarshal into interface{}, except that a number the float64 cannot
@@ -37,6 +38,16 @@ func Unmarshal(b []byte, v *interface{}) error {
 	if v == nil {
 		return json.Unmarshal(b, v)
 	}
+	if out, ok := plainjson.Decode(b); ok {
+		*v = out
+		return nil
+	}
+	return unmarshalStd(b, v)
+}
+
+// unmarshalStd is Unmarshal with encoding/json, for what plainjson leaves to it: an input to refuse,
+// a repeated key, very deep nesting.
+func unmarshalStd(b []byte, v *interface{}) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var out interface{}
@@ -53,6 +64,10 @@ func Unmarshal(b []byte, v *interface{}) error {
 	*v = out
 	return nil
 }
+
+// Marshal is json.Marshal, without its reflection for the values Unmarshal gives (maps, lists,
+// strings, numbers, booleans and nil).
+func Marshal(v interface{}) ([]byte, error) { return plainjson.Marshal(v) }
 
 // unmarshalError is the error json.Unmarshal gives for b, so a refusal reads exactly as it did
 // before this package. fallback is used only if json.Unmarshal unexpectedly accepts b.
@@ -78,7 +93,7 @@ func Normalise(v interface{}) interface{} {
 func normalise(v interface{}, strict bool) (interface{}, bool) {
 	switch t := v.(type) {
 	case json.Number:
-		f, exact, inRange := classify(string(t))
+		f, exact, inRange := plainjson.ExactFloat(string(t))
 		if !inRange && strict {
 			return v, false
 		}
@@ -88,20 +103,24 @@ func normalise(v interface{}, strict bool) (interface{}, bool) {
 		return t, true
 	case map[string]interface{}:
 		for k, x := range t {
-			n, ok := normalise(x, strict)
+			n, changed, ok := normaliseItem(x, strict)
 			if !ok {
 				return v, false
 			}
-			t[k] = n
+			if changed {
+				t[k] = n
+			}
 		}
 		return t, true
 	case []interface{}:
 		for i, x := range t {
-			n, ok := normalise(x, strict)
+			n, changed, ok := normaliseItem(x, strict)
 			if !ok {
 				return v, false
 			}
-			t[i] = n
+			if changed {
+				t[i] = n
+			}
 		}
 		return t, true
 	default:
@@ -109,35 +128,16 @@ func normalise(v interface{}, strict bool) (interface{}, bool) {
 	}
 }
 
-// classify parses s and reports whether the float64 marshals back to exactly s, and whether s is
-// within the float64 range at all.
-func classify(s string) (f float64, exact, inRange bool) {
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return 0, false, false
+// normaliseItem is normalise for an item of a map or list. changed is whether the item must be stored
+// again: only a number is, as a map or list inside is rewritten in place.
+func normaliseItem(x interface{}, strict bool) (n interface{}, changed, ok bool) {
+	switch x.(type) {
+	case json.Number, map[string]interface{}, []interface{}:
+		n, ok = normalise(x, strict)
+		_, changed = n.(float64)
+		return n, changed, ok
 	}
-	var buf [32]byte
-	return f, string(appendJSONFloat(buf[:0], f)) == s, true
-}
-
-// appendJSONFloat appends f as encoding/json writes a float64 (encode.go floatEncoder): the
-// shortest text, in 'f' form unless the magnitude is below 1e-6 or at least 1e21, where it uses 'e'
-// form with a leading zero dropped from a negative exponent (1e-7, not 1e-07).
-func appendJSONFloat(b []byte, f float64) []byte {
-	abs := math.Abs(f)
-	format := byte('f')
-	if abs != 0 && (abs < 1e-6 || abs >= 1e21) {
-		format = 'e'
-	}
-	b = strconv.AppendFloat(b, f, format, -1, 64)
-	if format == 'e' {
-		n := len(b)
-		if n >= 4 && b[n-4] == 'e' && b[n-3] == '-' && b[n-2] == '0' {
-			b[n-2] = b[n-1]
-			b = b[:n-1]
-		}
-	}
-	return b
+	return x, false, true
 }
 
 // Float64 reads a number of either kind, for code that compares or does arithmetic. It accepts a

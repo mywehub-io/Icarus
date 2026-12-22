@@ -60,9 +60,10 @@ func Parse(s string) (Path, error) {
 	if t == "" {
 		return Root(), nil
 	}
-	parts := strings.Split(t, "/")
-	steps := make([]Step, 0, len(parts))
-	for _, part := range parts {
+	steps := make([]Step, 0, strings.Count(t, "/")+1)
+	for more := true; more; {
+		var part string
+		part, t, more = strings.Cut(t, "/")
 		switch {
 		case part == "" || part == itemPlaceholder:
 			steps = append(steps, Step{Each: true})
@@ -95,7 +96,12 @@ func (p Path) Format() (string, error) {
 	if len(p.Steps) == 1 && p.Steps[0].Each {
 		return "/" + itemPlaceholder, nil
 	}
+	size := 0
+	for _, s := range p.Steps {
+		size += 1 + len(s.Field)
+	}
 	var b strings.Builder
+	b.Grow(size)
 	for _, s := range p.Steps {
 		b.WriteByte('/')
 		if s.Each {

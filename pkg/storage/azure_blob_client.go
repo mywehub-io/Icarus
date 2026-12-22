@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -330,7 +331,7 @@ func (a *AzureBlobClient) DownloadRange(ctx context.Context, blobURL string, off
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := readBody(resp.Body, resp.ContentLength)
 	if err != nil {
 		op.finish(err)
 		return nil, fmt.Errorf("failed to read blob range: %w", err)
@@ -435,6 +436,9 @@ var ErrForeignBlobURL = errors.New("blob URL is not on this client's storage acc
 // messages, and unlike a shared key, which only signs a request, a token is sent in it: whatever
 // host the URL names would receive a token good for everything the identity can reach.
 func (a *AzureBlobClient) blobClientForURL(blobURL string) (*blob.Client, error) {
+	if c := a.ownBlobClient(blobURL); c != nil {
+		return c, nil
+	}
 	var (
 		blobClient *blob.Client
 		err        error
@@ -455,6 +459,25 @@ func (a *AzureBlobClient) blobClientForURL(blobURL string) (*blob.Client, error)
 	return blobClient, nil
 }
 
+// ownBlobClient is the client for a URL in the configured container, sharing this client's pipeline
+// and credential instead of building new ones for every read. It returns nil unless its URL is
+// blobURL to the byte, so any other URL, one with a query included, is handled as given.
+func (a *AzureBlobClient) ownBlobClient(blobURL string) *blob.Client {
+	rest, ok := strings.CutPrefix(blobURL, a.serviceURL+"/"+a.containerName+"/")
+	if !ok || rest == "" || strings.ContainsAny(rest, "?#") {
+		return nil
+	}
+	name, err := url.PathUnescape(rest)
+	if err != nil {
+		return nil
+	}
+	c := a.client.ServiceClient().NewContainerClient(a.containerName).NewBlobClient(name)
+	if c.URL() != blobURL {
+		return nil
+	}
+	return c
+}
+
 // requireOwnAccount refuses any URL but an https one on the client's account host. The error does
 // not repeat the URL, which may carry a SAS.
 func (a *AzureBlobClient) requireOwnAccount(blobURL string) error {
@@ -469,6 +492,17 @@ func (a *AzureBlobClient) requireOwnAccount(blobURL string) error {
 	return nil
 }
 
+// readBody is io.ReadAll into a buffer of the response's own length, when it states one, so a large
+// range is not copied into ever larger buffers.
+func readBody(body io.Reader, length *int64) ([]byte, error) {
+	if length == nil || *length <= 0 {
+		return io.ReadAll(body)
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, *length+bytes.MinRead)) // MinRead: room to see the end
+	_, err := buf.ReadFrom(body)
+	return buf.Bytes(), err
+}
+
 func downloadAll(ctx context.Context, blobClient *blob.Client) ([]byte, error) {
 	resp, err := blobClient.DownloadStream(ctx, nil)
 	if err != nil {
@@ -476,7 +510,7 @@ func downloadAll(ctx context.Context, blobClient *blob.Client) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := readBody(resp.Body, resp.ContentLength)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read blob data: %w", err)
 	}

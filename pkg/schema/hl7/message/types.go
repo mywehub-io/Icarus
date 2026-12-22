@@ -70,11 +70,28 @@ func (c Component) FormatWithDelimiters(d Delimiters) string {
 	if len(c.Subcomponents) == 1 {
 		return c.Subcomponents[0].Value
 	}
-	parts := make([]string, len(c.Subcomponents))
-	for i, sc := range c.Subcomponents {
-		parts[i] = sc.Value
+	var b strings.Builder
+	b.Grow(c.size())
+	c.write(&b, d)
+	return b.String()
+}
+
+// size is about the length of the component as text.
+func (c Component) size() int {
+	n := len(c.Subcomponents)
+	for _, sc := range c.Subcomponents {
+		n += len(sc.Value)
 	}
-	return strings.Join(parts, string(d.Subcomponent))
+	return n
+}
+
+func (c Component) write(b *strings.Builder, d Delimiters) {
+	for i, sc := range c.Subcomponents {
+		if i > 0 {
+			b.WriteString(string(d.Subcomponent))
+		}
+		b.WriteString(sc.Value)
+	}
 }
 
 // String returns the component value (subcomponents joined by default '&').
@@ -105,11 +122,19 @@ func (r Repetition) FormatWithDelimiters(d Delimiters) string {
 	if len(r.Components) == 1 {
 		return r.Components[0].FormatWithDelimiters(d)
 	}
-	parts := make([]string, len(r.Components))
-	for i, c := range r.Components {
-		parts[i] = c.FormatWithDelimiters(d)
+	size := len(r.Components)
+	for _, c := range r.Components {
+		size += c.size()
 	}
-	return strings.Join(parts, string(d.Component))
+	var b strings.Builder
+	b.Grow(size)
+	for i, c := range r.Components {
+		if i > 0 {
+			b.WriteString(string(d.Component))
+		}
+		c.write(&b, d)
+	}
+	return b.String()
 }
 
 // String returns the repetition value (components joined by default '^').
@@ -332,27 +357,25 @@ func LocationParts(loc string) (seg string, field, rep, comp, sub int) {
 }
 
 func parseLocation(loc string) (seg string, field, rep, comp, sub int) {
-	parts := strings.SplitN(loc, "-", 2)
-	if len(parts) < 2 {
+	seg, rest, ok := strings.Cut(loc, "-")
+	if !ok {
 		return "", 0, 0, 0, 0
 	}
-	seg = parts[0]
-	rest := parts[1]
 	if idx := strings.Index(rest, "("); idx != -1 {
 		if endIdx := strings.Index(rest, ")"); endIdx > idx {
 			rep, _ = strconv.Atoi(rest[idx+1 : endIdx])
 			rest = rest[:idx] + rest[endIdx+1:]
 		}
 	}
-	dotParts := strings.Split(rest, ".")
-	if len(dotParts) >= 1 {
-		field, _ = strconv.Atoi(dotParts[0])
+	part, rest, more := strings.Cut(rest, ".")
+	field, _ = strconv.Atoi(part)
+	if more {
+		part, rest, more = strings.Cut(rest, ".")
+		comp, _ = strconv.Atoi(part)
 	}
-	if len(dotParts) >= 2 {
-		comp, _ = strconv.Atoi(dotParts[1])
-	}
-	if len(dotParts) >= 3 {
-		sub, _ = strconv.Atoi(dotParts[2])
+	if more {
+		part, _, _ = strings.Cut(rest, ".")
+		sub, _ = strconv.Atoi(part)
 	}
 	return
 }

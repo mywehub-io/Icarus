@@ -13,15 +13,23 @@ func ValidateCSVRowsWithOptions(rows []map[string]interface{}, s *CSVSchema, col
 	if s == nil {
 		return &contracts.ValidationResult{Valid: true, Errors: nil}
 	}
-	v := json.NewValidator()
-	objSchema := s.ToObjectSchema()
+	return validateRows(rows, s.ToObjectSchema(), collectAllErrors)
+}
+
+// validator is shared by every call, so a column's pattern is compiled once and not once per batch.
+var validator = json.NewValidator()
+
+func validateRows(rows []map[string]interface{}, objSchema *json.Schema, collectAllErrors bool) *contracts.ValidationResult {
 	var allErrs []contracts.ValidationError
 	for i, row := range rows {
 		if !collectAllErrors && len(allErrs) > 0 {
 			break
 		}
-		rowPath := fmt.Sprintf("rows[%d]", i)
-		res := v.ValidateWithRootPath(row, objSchema, rowPath, true)
+		// Most rows are valid, and only an error needs the row's own path.
+		if validator.ValidateWithRootPath(row, objSchema, "", false).Valid {
+			continue
+		}
+		res := validator.ValidateWithRootPath(row, objSchema, fmt.Sprintf("rows[%d]", i), true)
 		allErrs = append(allErrs, res.Errors...)
 	}
 	return &contracts.ValidationResult{

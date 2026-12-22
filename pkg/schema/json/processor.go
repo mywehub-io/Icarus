@@ -1,7 +1,6 @@
 package json
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/wehubfusion/Icarus/pkg/jsonnum"
@@ -72,7 +71,7 @@ func (p *JSONSchemaProcessor) Process(inputData []byte, cs contracts.CompiledSch
 	}
 	validationResult := p.validator.ValidateWithOptions(view, s, options.CollectAllErrors)
 
-	outputData, err := json.Marshal(data)
+	outputData, err := jsonnum.Marshal(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal output: %w", err)
 	}

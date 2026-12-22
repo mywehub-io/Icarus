@@ -40,7 +40,7 @@ func TestCachedSchemaIsSharedSafely(t *testing.T) {
 		t.Error(err)
 	}
 	e.compiledMu.RLock()
-	n := len(e.compiledJSON)
+	n := len(e.compiled)
 	e.compiledMu.RUnlock()
 	if n != 1 {
 		t.Fatalf("one definition must compile once, cache holds %d", n)

@@ -2,10 +2,13 @@ package archive
 
 import (
 	"archive/zip"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/wehubfusion/Icarus/pkg/execspec/paths"
 	"github.com/wehubfusion/Icarus/pkg/jsonnum"
@@ -22,13 +25,15 @@ import (
 // not know whether a value is a CSV, an HL7 message or an array of a hundred thousand
 // rows, and it deliberately records no row or segment boundaries.
 type Reader struct {
-	zr     *zip.Reader
-	byName map[string]*zip.File
+	r      io.ReaderAt
+	size   int64
+	files  []*zip.File
+	byName map[string]int // an entry's place in files
 	names  []string
 
 	// entryOf maps a flat key to the entry holding it: a port's flat key (<nodeId>-/<field>) to the
 	// port's entry, and a key entry's key to the key entry, so callers on flat keys read every entry.
-	entryOf map[string]string
+	entryOf map[string]*zip.File
 
 	v2 ManifestV2
 }
@@ -43,13 +48,15 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	a := &Reader{
-		zr:      zr,
-		byName:  make(map[string]*zip.File, len(zr.File)),
+		r:       r,
+		size:    size,
+		files:   zr.File,
+		byName:  make(map[string]int, len(zr.File)),
 		names:   make([]string, 0, len(zr.File)),
-		entryOf: make(map[string]string, len(zr.File)),
+		entryOf: make(map[string]*zip.File, len(zr.File)),
 	}
-	for _, f := range zr.File {
-		a.byName[f.Name] = f
+	for i, f := range zr.File {
+		a.byName[f.Name] = i
 	}
 	if err := a.loadManifest(); err != nil {
 		return nil, err
@@ -66,59 +73,102 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 // name does not match its node and port or key, or a flat key named twice, is refused, because a
 // reader that trusted it would answer with nothing, with compressed bytes, or with the wrong value.
 func (a *Reader) indexEntries() error {
-	seen := make(map[string]bool, len(a.v2.Entries))
-	for _, e := range a.v2.Entries {
-		f, ok := a.byName[e.Name]
+	seen := make([]bool, len(a.files))
+	for i := range a.v2.Entries {
+		e := &a.v2.Entries[i]
+		at, ok := a.byName[e.Name]
 		if !ok {
 			return fmt.Errorf("archive: manifest names entry %q, which the archive does not hold", e.Name)
 		}
+		f := a.files[at]
 		if f.Method != zip.Store {
 			return fmt.Errorf("archive: entry %q uses method %d, not STORED", e.Name, f.Method)
 		}
-		var want, key string
-		var err error
-		hasKey := false
-		if e.Key != "" {
-			want, err = KeyEntryName(e.NodeID, e.Key)
-			key, hasKey = e.Key, true
-		} else {
-			want, err = PortEntryName(e.NodeID, e.Port)
-			key, hasKey = flatKeyOfPort(e.NodeID, e.Port)
-		}
+		key, hasKey, err := e.checkName()
 		if err != nil {
-			return fmt.Errorf("archive: manifest entry %q: %w", e.Name, err)
+			return err
 		}
-		if want != e.Name {
-			return fmt.Errorf("archive: manifest entry %q does not name node %s port %s key %q", e.Name, e.NodeID, e.Port, e.Key)
-		}
-		if seen[e.Name] {
+		if seen[at] {
 			return fmt.Errorf("archive: manifest names entry %q twice", e.Name)
 		}
-		seen[e.Name] = true
+		seen[at] = true
 		if !hasKey {
 			continue
 		}
 		if _, dup := a.entryOf[key]; dup {
 			return fmt.Errorf("archive: flat key %q is held by two entries", key)
 		}
-		a.entryOf[key] = e.Name
+		a.entryOf[key] = f
 		a.names = append(a.names, key)
 	}
 	sort.Strings(a.names)
 	return nil
 }
 
+// checkName checks that the entry's name is the one of its node and port or key, and gives the flat
+// key it holds, if it has one.
+func (e *PortEntry) checkName() (key string, hasKey bool, err error) {
+	if text, ok := e.fieldPortText(); ok {
+		return e.NodeID + "-" + text, true, nil
+	}
+	var want string
+	if e.Key != "" {
+		want, err = KeyEntryName(e.NodeID, e.Key)
+		key, hasKey = e.Key, true
+	} else {
+		want, err = PortEntryName(e.NodeID, e.Port)
+		key, hasKey = flatKeyOfPort(e.NodeID, e.Port)
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("archive: manifest entry %q: %w", e.Name, err)
+	}
+	if want != e.Name {
+		return "", false, fmt.Errorf("archive: manifest entry %q does not name node %s port %s key %q", e.Name, e.NodeID, e.Port, e.Key)
+	}
+	return key, hasKey, nil
+}
+
+// fieldPortText is the port's path text as the entry's name holds it. ok is false unless the name is
+// the right one for a port of field steps only, which most entries are.
+func (e *PortEntry) fieldPortText() (text string, ok bool) {
+	rest, ok := strings.CutPrefix(e.Name, PortEntryPrefix)
+	if !ok || e.Key != "" || e.Port.IsRoot() || checkNodeID(e.NodeID) != nil {
+		return "", false
+	}
+	if text, ok = strings.CutPrefix(rest, e.NodeID); !ok {
+		return "", false
+	}
+	rest = text
+	for _, s := range e.Port.Steps {
+		if s.Each || s.Field == "" || s.Field[0] == '$' || strings.ContainsAny(s.Field, "/[]") {
+			return "", false
+		}
+		if rest, ok = strings.CutPrefix(rest, "/"); !ok {
+			return "", false
+		}
+		if rest, ok = strings.CutPrefix(rest, s.Field); !ok {
+			return "", false
+		}
+	}
+	return text, rest == ""
+}
+
 func (a *Reader) loadManifest() error {
-	f, ok := a.byName[ManifestName]
+	at, ok := a.byName[ManifestName]
 	if !ok {
 		// Archive v1 could hold no manifest; v2 always does.
 		return fmt.Errorf("%w: it has no manifest", ErrV1)
 	}
-	body, err := readFile(f)
+	body, err := a.readFile(a.files[at], nil)
 	if err != nil {
 		return fmt.Errorf("archive: read manifest: %w", err)
 	}
-	// The version is read first: it says which manifest shape the rest of the body has.
+	m, manifestErr := parseManifest(body)
+	if manifestErr == nil && m.Version == FormatVersionPorts {
+		a.v2 = m
+		return nil
+	}
+	// The version is judged first: it says which manifest shape the rest of the body has.
 	var head struct {
 		Version int `json:"version"`
 	}
@@ -132,10 +182,7 @@ func (a *Reader) loadManifest() error {
 	case head.Version < FormatVersionPorts:
 		return fmt.Errorf("%w: its manifest has version %d", ErrV1, head.Version)
 	}
-	if err := json.Unmarshal(body, &a.v2); err != nil {
-		return fmt.Errorf("archive: parse manifest: %w", err)
-	}
-	return nil
+	return fmt.Errorf("archive: parse manifest: %w", manifestErr)
 }
 
 // ManifestV2 returns a copy of the archive's manifest.
@@ -151,9 +198,9 @@ func (a *Reader) portFile(nodeID string, port paths.Path) (*zip.File, string, er
 	if err != nil {
 		return nil, "", err
 	}
-	for _, e := range a.v2.Entries {
-		if e.Name == name {
-			return a.byName[name], name, nil
+	for i := range a.v2.Entries {
+		if a.v2.Entries[i].Name == name {
+			return a.files[a.byName[name]], name, nil
 		}
 	}
 	return nil, name, fmt.Errorf("archive: entry %q not found", name)
@@ -166,7 +213,7 @@ func (a *Reader) Port(nodeID string, port paths.Path) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := readFile(f)
+	body, err := a.readFile(f, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -203,11 +250,7 @@ func (a *Reader) Has(key string) bool {
 
 // Size returns a key's uncompressed length from the directory, without fetching it.
 func (a *Reader) Size(key string) (int64, bool) {
-	entry, ok := a.entryOf[key]
-	if !ok {
-		return 0, false
-	}
-	f, ok := a.byName[entry]
+	f, ok := a.entryOf[key]
 	if !ok {
 		return 0, false
 	}
@@ -222,11 +265,10 @@ func (a *Reader) Size(key string) (int64, bool) {
 // being STORED, so the range within the blob is the value byte for byte; any other method
 // is refused rather than handed back as a range of compressed bytes.
 func (a *Reader) EntryRange(key string) (offset, length int64, err error) {
-	entry, ok := a.entryOf[key]
+	f, ok := a.entryOf[key]
 	if !ok {
 		return 0, 0, fmt.Errorf("archive: entry %q not found", key)
 	}
-	f := a.byName[entry]
 	if f.Method != zip.Store {
 		return 0, 0, fmt.Errorf("archive: entry %q uses method %d, not STORED", key, f.Method)
 	}
@@ -252,11 +294,11 @@ func (a *Reader) TotalPayloadBytes() int64 {
 
 // Get returns one flat key's value bytes, verbatim as the writer stored them.
 func (a *Reader) Get(key string) ([]byte, error) {
-	entry, ok := a.entryOf[key]
+	f, ok := a.entryOf[key]
 	if !ok {
 		return nil, fmt.Errorf("archive: entry %q not found", key)
 	}
-	return readFile(a.byName[entry])
+	return a.readFile(f, nil)
 }
 
 // Flat materialises the named keys into the flat map the resolver's extraction code
@@ -265,12 +307,17 @@ func (a *Reader) Get(key string) ([]byte, error) {
 // that succeed today.
 func (a *Reader) Flat(keys []string) (map[string]interface{}, error) {
 	out := make(map[string]interface{}, len(keys))
+	// The bytes are only decoded, so every small entry is read into the same buffer.
+	var scratch []byte
 	for _, key := range keys {
-		entry, ok := a.entryOf[key]
+		f, ok := a.entryOf[key]
 		if !ok {
 			continue
 		}
-		body, err := readFile(a.byName[entry])
+		if f.UncompressedSize64 <= maxScratch && scratch == nil {
+			scratch = make([]byte, 0, a.scratchSize(keys))
+		}
+		body, err := a.readFile(f, scratch)
 		if err != nil {
 			return nil, fmt.Errorf("archive: read entry %q: %w", key, err)
 		}
@@ -294,7 +341,7 @@ func (a *Reader) FlatAll() (map[string]interface{}, error) { return a.Flat(a.nam
 func (a *Reader) Document() ([]byte, error) {
 	flat := make(map[string]json.RawMessage, len(a.names))
 	for _, key := range a.names {
-		body, err := readFile(a.byName[a.entryOf[key]])
+		body, err := a.readFile(a.entryOf[key], nil)
 		if err != nil {
 			return nil, fmt.Errorf("archive: read entry %q: %w", key, err)
 		}
@@ -303,11 +350,62 @@ func (a *Reader) Document() ([]byte, error) {
 	return json.Marshal(flat)
 }
 
-func readFile(f *zip.File) ([]byte, error) {
+// descriptorBytes is the length of the data descriptor after an entry: its signature, the CRC-32 and
+// the two sizes.
+const descriptorBytes = 16
+
+// maxScratch is the largest entry Flat reads into its shared buffer.
+const maxScratch = 64 << 10
+
+// scratchSize is the room the largest of the keys' entries needs, among those up to maxScratch.
+func (a *Reader) scratchSize(keys []string) uint64 {
+	var n uint64
+	for _, key := range keys {
+		if f := a.entryOf[key]; f != nil && f.UncompressedSize64 <= maxScratch {
+			n = max(n, f.UncompressedSize64)
+		}
+	}
+	return n + descriptorBytes
+}
+
+// readFile reads an entry's bytes, into buf when they fit.
+func (a *Reader) readFile(f *zip.File, buf []byte) ([]byte, error) {
+	if body, ok := a.readStored(f, buf[:0]); ok {
+		return body, nil
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
 	return io.ReadAll(rc)
+}
+
+// readStored reads an entry as this package writes it, STORED with a data descriptor after it, in
+// one read of its known length, and checks its CRC-32. It reports false for anything else,
+// including a failed read, which archive/zip then reads and judges.
+func (a *Reader) readStored(f *zip.File, buf []byte) ([]byte, bool) {
+	size := f.UncompressedSize64
+	if f.Method != zip.Store || f.Flags&0x8 == 0 || f.CompressedSize64 != size || strings.HasSuffix(f.Name, "/") ||
+		a.size < descriptorBytes || size > uint64(a.size)-descriptorBytes {
+		return nil, false
+	}
+	offset, err := f.DataOffset()
+	if err != nil {
+		return nil, false
+	}
+	n := int(size)
+	if cap(buf) < n+descriptorBytes {
+		buf = make([]byte, n+descriptorBytes)
+	}
+	buf = buf[:n+descriptorBytes]
+	if read, _ := a.r.ReadAt(buf, offset); read != len(buf) {
+		return nil, false
+	}
+	body, descriptor := buf[:n:n], buf[n:]
+	if string(descriptor[:4]) != "PK\x07\x08" || binary.LittleEndian.Uint32(descriptor[4:]) != f.CRC32 ||
+		crc32.ChecksumIEEE(body) != f.CRC32 {
+		return nil, false
+	}
+	return body, true
 }

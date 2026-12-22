@@ -2,11 +2,13 @@ package archive
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 
+	"github.com/wehubfusion/Icarus/internal/plainjson"
 	"github.com/wehubfusion/Icarus/pkg/execspec/paths"
 	"github.com/wehubfusion/Icarus/pkg/fileref"
 	"github.com/wehubfusion/Icarus/pkg/filestore"
@@ -20,39 +22,80 @@ type Stats struct {
 // entries is a v2 archive being written to a zip.Writer: entries in name order, then the manifest.
 type entries struct {
 	zw       *zip.Writer
+	buf      *bufio.Writer // zw's own buffer, from buffers
 	manifest ManifestV2
 	last     string
 	failed   error
 }
 
+// buffers holds the zip writers' buffers, which are larger than most archives.
+var buffers = sync.Pool{New: func() interface{} { return bufio.NewWriterSize(nil, 4096) }}
+
 func newEntries(w io.Writer, m ManifestV2) *entries {
 	m.Version = FormatVersionPorts
 	m.Entries = nil
-	return &entries{zw: zip.NewWriter(w), manifest: m}
+	buf := buffers.Get().(*bufio.Writer)
+	buf.Reset(w)
+	// zip.NewWriter writes through a bufio.Writer of this size as it is, rather than add its own.
+	return &entries{zw: zip.NewWriter(buf), buf: buf, manifest: m}
+}
+
+// release gives the buffer back. The archive is finished with, whether or not it was written.
+func (w *entries) release() {
+	if w.buf == nil {
+		return
+	}
+	w.buf.Reset(nil)
+	buffers.Put(w.buf)
+	w.buf, w.zw = nil, nil
 }
 
 // add copies one entry. An entry whose name is not after the previous one is refused, so the
 // archive's bytes stay deterministic.
 func (w *entries) add(e PortEntry, value io.Reader) error {
+	ew, err := w.create(e, value != nil)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(ew, value)
+	return w.added(e, n, err)
+}
+
+// addBytes is add for a value in memory.
+func (w *entries) addBytes(e PortEntry, value []byte) error {
+	ew, err := w.create(e, true)
+	if err != nil {
+		return err
+	}
+	n, err := ew.Write(value)
+	return w.added(e, int64(n), err)
+}
+
+// create starts one entry.
+func (w *entries) create(e PortEntry, hasValue bool) (io.Writer, error) {
 	if w.failed != nil {
-		return fmt.Errorf("archive: writer failed earlier: %w", w.failed)
+		return nil, fmt.Errorf("archive: writer failed earlier: %w", w.failed)
 	}
 	switch e.Kind {
 	case KindValue, KindFile, KindRecords:
 	default:
-		return fmt.Errorf("archive: entry kind %q is not value, file or records", e.Kind)
+		return nil, fmt.Errorf("archive: entry kind %q is not value, file or records", e.Kind)
 	}
 	if w.last != "" && e.Name <= w.last {
-		return fmt.Errorf("archive: entry %q added after %q; entries go in name order", e.Name, w.last)
+		return nil, fmt.Errorf("archive: entry %q added after %q; entries go in name order", e.Name, w.last)
 	}
-	if value == nil {
-		return fmt.Errorf("archive: entry %q has no value", e.Name)
+	if !hasValue {
+		return nil, fmt.Errorf("archive: entry %q has no value", e.Name)
 	}
 	ew, err := w.zw.CreateHeader(&zip.FileHeader{Name: e.Name, Method: zip.Store})
 	if err != nil {
-		return w.fail(fmt.Errorf("archive: create entry %q: %w", e.Name, err))
+		return nil, w.fail(fmt.Errorf("archive: create entry %q: %w", e.Name, err))
 	}
-	n, err := io.Copy(ew, value)
+	return ew, nil
+}
+
+// added records an entry whose n bytes have been written, or failed to be with err.
+func (w *entries) added(e PortEntry, n int64, err error) error {
 	if err != nil {
 		return w.fail(fmt.Errorf("archive: write entry %q: %w", e.Name, err))
 	}
@@ -72,15 +115,16 @@ func (w *entries) finish() error {
 	if w.failed != nil {
 		return fmt.Errorf("archive: writer failed earlier: %w", w.failed)
 	}
-	body, err := json.Marshal(w.manifest)
-	if err != nil {
-		return fmt.Errorf("archive: marshal manifest: %w", err)
-	}
 	ew, err := w.zw.CreateHeader(&zip.FileHeader{Name: ManifestName, Method: zip.Store})
 	if err != nil {
 		return fmt.Errorf("archive: create entry %q: %w", ManifestName, err)
 	}
-	if _, err := ew.Write(body); err != nil {
+	plainjson.Scratch(func(b []byte) []byte {
+		b = appendManifest(b, &w.manifest)
+		_, err = ew.Write(b)
+		return b
+	})
+	if err != nil {
 		return fmt.Errorf("archive: write entry %q: %w", ManifestName, err)
 	}
 	if err := w.zw.Close(); err != nil {
@@ -170,6 +214,7 @@ func (w *StreamWriter) Close() (fileref.FileRef, Stats, error) {
 		return fileref.FileRef{}, Stats{}, err
 	}
 	w.done = true
+	w.w.release()
 	ref, err := w.file.Close()
 	if err != nil {
 		return fileref.FileRef{}, Stats{}, err
@@ -183,5 +228,6 @@ func (w *StreamWriter) Abort() error {
 		return nil
 	}
 	w.done = true
+	w.w.release()
 	return w.file.Abort()
 }

@@ -13,6 +13,38 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Changed: less CPU and memory for JSON, archives, schemas and HL7 rules
+
+Output bytes, results and error texts are the same as before.
+
+- `public:` `jsonnum.Marshal` (new) returns what `json.Marshal` returns, without its reflection for the
+  values `jsonnum.Unmarshal` gives. Any other value goes to `json.Marshal`.
+- `public:` `cel.ReusableIterator` and `cel.Binding` (new, optional): a `ScopeIterator` that has them
+  lets `Engine.EvaluateRules` keep its CEL programs between instances and messages instead of making
+  them for each. `celhl7.HL7ScopeIterator` has them. Other iterators work as before.
+- `internal:` `internal/plainjson` reads and writes JSON made only of maps, lists, strings, numbers,
+  booleans and nulls. Input it does not take, and every error, goes to `encoding/json`.
+- `internal:` `archive` reads its manifest once, finds entries by an index, reads a stored entry into
+  one buffer, and writes the same bytes with fewer copies.
+- `internal:` `schema/json` writes out a value's path only for an error, and checks dates, emails, URIs
+  and UUIDs without regular expressions.
+- `internal:` `schema.Engine` keeps compiled CSV schemas as it does JSON ones, and `schema/csv` keeps a
+  column's compiled pattern between batches.
+- `internal:` `schema/hl7` works out what matching and validating need when a schema is parsed, and not
+  for each message, and allocates a message's parts together. No message content is kept.
+- `internal:` `flatoutput` and `paths` copy less.
+
+### Blob reads and buffered files cost less memory
+
+- `internal:` `storage` reads a response into a buffer of the length it states, so a large range is
+  no longer copied through growing buffers.
+- `internal:` `DownloadRange`, `DownloadFromURL` and `BlobSize` reuse the client's own request
+  pipeline for a blob of its configured container, instead of building one for every request. Any
+  other URL is handled as before.
+- `internal:` `filestore.WriteBehind` buffers a file in chunks. A file written in several pieces is
+  not copied as it grows and holds about its own size, not up to twice it. Its upload reaches the
+  wrapped store's `Writer` as several writes.
+
 ### Added: blob storage with an Entra credential
 
 - `public:` `workloadidentity` (new): `NewCredential` returns the Azure SDK credential of a pod's AKS

@@ -52,9 +52,10 @@ func Tokenize(raw []byte) (Delimiters, []string, error) {
 	if err != nil {
 		return Delimiters{}, nil, err
 	}
-	segStrs := strings.Split(s, "\r")
-	var out []string
-	for _, seg := range segStrs {
+	out := make([]string, 0, strings.Count(s, "\r")+1)
+	for more := true; more; {
+		var seg string
+		seg, s, more = strings.Cut(s, "\r")
 		seg = strings.TrimLeft(seg, " \t")
 		if seg != "" {
 			out = append(out, seg)
@@ -78,8 +79,12 @@ func ParseMessageWithDelimiters(d Delimiters, segStrs []string) (*Message, error
 		return nil, ErrTooManySegments
 	}
 	msg := &Message{Delimiters: d}
+	if len(segStrs) > 0 {
+		msg.Segments = make([]Segment, 0, len(segStrs))
+	}
+	parts := newPartStore(segStrs, d)
 	for _, segStr := range segStrs {
-		seg, err := parseSegment(segStr, d)
+		seg, err := parts.parseSegment(segStr)
 		if err != nil {
 			return nil, fmt.Errorf("hl7: parse segment: %w", err)
 		}
@@ -122,128 +127,188 @@ func parseDelimiters(data string) (Delimiters, error) {
 			value byte
 		}{"truncation", d.Truncation})
 	}
-	seen := make(map[byte]string, len(chars))
-	for _, c := range chars {
-		if prev, dup := seen[c.value]; dup {
-			return Delimiters{}, fmt.Errorf("hl7: delimiter %q (0x%02X) used for both %s and %s", c.value, c.value, prev, c.name)
+	for i, c := range chars {
+		for _, prev := range chars[:i] {
+			if prev.value == c.value {
+				return Delimiters{}, fmt.Errorf("hl7: delimiter %q (0x%02X) used for both %s and %s", c.value, c.value, prev.name, c.name)
+			}
 		}
-		seen[c.value] = c.name
 	}
 	return d, nil
 }
 
-func parseSegment(segStr string, d Delimiters) (Segment, error) {
+// partStore holds the parts of one message's segments. A message has thousands of parts, nearly all of
+// them lists of one, so each kind is cut from one array sized for the message instead of allocated
+// on its own. Every list has the capacity of its length, so appending to one never reaches the next.
+type partStore struct {
+	d      Delimiters
+	fields []Field
+	reps   []Repetition
+	comps  []Component
+	subs   []Subcomponent
+}
+
+// newPartStore makes room for the segments' parts: each delimiter starts at most one more part of its
+// kind and of the kinds inside it.
+func newPartStore(segStrs []string, d Delimiters) *partStore {
+	fields := len(segStrs) + 2 // the first field of each, and MSH's two that are not split
+	reps, comps, subs := 0, 0, 0
+	for _, s := range segStrs {
+		fields += strings.Count(s, string(d.Field))
+		reps += countByte(s, d.Repetition)
+		comps += countByte(s, d.Component)
+		subs += countByte(s, d.Subcomponent)
+	}
+	reps += fields
+	comps += reps
+	subs += comps
+	return &partStore{
+		d:      d,
+		fields: make([]Field, 0, fields),
+		reps:   make([]Repetition, 0, reps),
+		comps:  make([]Component, 0, comps),
+		subs:   make([]Subcomponent, 0, subs),
+	}
+}
+
+func countByte(s string, c byte) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == c {
+			n++
+		}
+	}
+	return n
+}
+
+// take cuts a list of n zero values from store, which is replaced if it has no room left.
+func take[T any](store *[]T, n int) []T {
+	at := len(*store)
+	if cap(*store)-at < n {
+		*store, at = make([]T, 0, max(n, 64)), 0
+	}
+	*store = (*store)[:at+n]
+	return (*store)[at : at+n : at+n]
+}
+
+func (p *partStore) parseSegment(segStr string) (Segment, error) {
 	if len(segStr) < 3 {
 		return Segment{}, fmt.Errorf("segment too short: length %d", len(segStr)) // the content is not echoed: it is message data
 	}
 	seg := Segment{Name: segStr[0:3]}
 	if seg.Name == "MSH" {
-		return parseMSHSegment(segStr, d)
+		return p.parseMSHSegment(segStr), nil
 	}
 	if len(segStr) <= 3 {
 		return seg, nil
 	}
-	for _, fieldStr := range strings.Split(segStr[4:], string(d.Field)) {
-		seg.Fields = append(seg.Fields, parseField(fieldStr, d))
-	}
+	seg.Fields = p.parseFields(segStr[4:], nil)
 	return seg, nil
 }
 
-func parseMSHSegment(segStr string, d Delimiters) (Segment, error) {
-	seg := Segment{Name: "MSH"}
-	seg.Fields = append(seg.Fields, Field{
-		Repetitions: []Repetition{{
-			Components: []Component{{
-				Subcomponents: []Subcomponent{{Value: string(d.Field)}},
-			}},
-		}},
-	})
+func (p *partStore) parseMSHSegment(segStr string) Segment {
 	var encChars string
-	if d.HasTruncation() {
-		encChars = d.EncodingCharactersWithTruncation()
+	if p.d.HasTruncation() {
+		encChars = p.d.EncodingCharactersWithTruncation()
 	} else {
-		encChars = d.EncodingCharacters()
+		encChars = p.d.EncodingCharacters()
 	}
-	seg.Fields = append(seg.Fields, Field{
-		Repetitions: []Repetition{{
-			Components: []Component{{
-				Subcomponents: []Subcomponent{{Value: encChars}},
-			}},
-		}},
-	})
+	// MSH-1 and MSH-2 are the delimiters themselves, so they are not split.
+	first := []Field{p.scalarField(string(p.d.Field)), p.scalarField(encChars)}
 	headerLen := 4 + len(encChars)
 	if len(segStr) > headerLen {
-		for _, fieldStr := range strings.Split(segStr[headerLen+1:], string(d.Field)) {
-			seg.Fields = append(seg.Fields, parseField(fieldStr, d))
-		}
+		first = p.parseFields(segStr[headerLen+1:], first)
 	}
-	return seg, nil
+	return Segment{Name: "MSH", Fields: first}
 }
 
-func parseField(fieldStr string, d Delimiters) Field {
-	if fieldStr == "" {
-		return Field{
-			Repetitions: []Repetition{{
-				Components: []Component{{
-					Subcomponents: []Subcomponent{{Value: ""}},
-				}},
-			}},
-		}
+// parseFields gives the fields of s after those in first.
+func (p *partStore) parseFields(s string, first []Field) []Field {
+	sep := string(p.d.Field)
+	fields := take(&p.fields, len(first)+strings.Count(s, sep)+1)
+	copy(fields, first)
+	for i := len(first); i < len(fields); i++ {
+		var fieldStr string
+		fieldStr, s, _ = strings.Cut(s, sep)
+		fields[i] = p.parseField(fieldStr)
 	}
-	var f Field
-	for _, repStr := range splitWithEscape(fieldStr, d.Repetition, d.Escape) {
-		f.Repetitions = append(f.Repetitions, parseRepetition(repStr, d))
-	}
-	return f
+	return fields
 }
 
-func parseRepetition(repStr string, d Delimiters) Repetition {
-	var r Repetition
-	for _, compStr := range splitWithEscape(repStr, d.Component, d.Escape) {
-		r.Components = append(r.Components, parseComponent(compStr, d))
-	}
-	return r
+// scalarField is a field holding value as it stands.
+func (p *partStore) scalarField(value string) Field {
+	subs := take(&p.subs, 1)
+	subs[0].Value = value
+	comps := take(&p.comps, 1)
+	comps[0].Subcomponents = subs
+	reps := take(&p.reps, 1)
+	reps[0].Components = comps
+	return Field{Repetitions: reps}
 }
 
-func parseComponent(compStr string, d Delimiters) Component {
-	var c Component
-	for _, subStr := range splitWithEscape(compStr, d.Subcomponent, d.Escape) {
-		c.Subcomponents = append(c.Subcomponents, Subcomponent{Value: unescape(subStr, d)})
+func (p *partStore) parseField(s string) Field {
+	if s == "" {
+		return p.scalarField("")
 	}
-	return c
+	reps := take(&p.reps, p.pieces(s, p.d.Repetition))
+	for i := range reps {
+		end := p.pieceEnd(s, p.d.Repetition)
+		reps[i] = p.parseRepetition(s[:end])
+		s = s[min(end+1, len(s)):]
+	}
+	return Field{Repetitions: reps}
 }
 
-func splitWithEscape(s string, delim, escape byte) []string {
-	var result []string
-	var current strings.Builder
-	i := 0
-	for i < len(s) {
-		if s[i] == escape && i+1 < len(s) {
-			current.WriteByte(s[i])
-			i++
-			if i < len(s) {
-				current.WriteByte(s[i])
+func (p *partStore) parseRepetition(s string) Repetition {
+	comps := take(&p.comps, p.pieces(s, p.d.Component))
+	for i := range comps {
+		end := p.pieceEnd(s, p.d.Component)
+		comps[i] = p.parseComponent(s[:end])
+		s = s[min(end+1, len(s)):]
+	}
+	return Repetition{Components: comps}
+}
+
+func (p *partStore) parseComponent(s string) Component {
+	subs := take(&p.subs, p.pieces(s, p.d.Subcomponent))
+	for i := range subs {
+		end := p.pieceEnd(s, p.d.Subcomponent)
+		subs[i].Value = unescape(s[:end], p.d)
+		s = s[min(end+1, len(s)):]
+	}
+	return Component{Subcomponents: subs}
+}
+
+// pieces is how many pieces delim splits s into (see pieceEnd).
+func (p *partStore) pieces(s string, delim byte) int {
+	n := 1
+	for end := p.pieceEnd(s, delim); end < len(s); end = p.pieceEnd(s, delim) {
+		n++
+		s = s[end+1:]
+	}
+	return n
+}
+
+// pieceEnd is where the first piece of s ends: at delim, or at the end of s. A delimiter right after an
+// escape character is part of the escape sequence, which runs to the next escape character or delim.
+func (p *partStore) pieceEnd(s string, delim byte) int {
+	for i := 0; i < len(s); {
+		switch {
+		case s[i] == p.d.Escape && i+1 < len(s):
+			i += 2
+			for i < len(s) && s[i] != p.d.Escape && s[i] != delim {
 				i++
-				for i < len(s) && s[i] != escape && s[i] != delim {
-					current.WriteByte(s[i])
-					i++
-				}
-				if i < len(s) && s[i] == escape {
-					current.WriteByte(s[i])
-					i++
-				}
 			}
-		} else if s[i] == delim {
-			result = append(result, current.String())
-			current.Reset()
-			i++
-		} else {
-			current.WriteByte(s[i])
+			if i < len(s) && s[i] == p.d.Escape {
+				i++
+			}
+		case s[i] == delim:
+			return i
+		default:
 			i++
 		}
 	}
-	result = append(result, current.String())
-	return result
+	return len(s)
 }
 
 func unescape(s string, d Delimiters) string {
