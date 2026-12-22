@@ -13,6 +13,13 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Checkpoints can list a node by its output document
+
+- `public:` `segment.CheckpointFormatDocuments` (2), `DoneNode.Document` and `DoneNode.Fired`: a checkpoint
+  pointer can name a node's output document instead of a second copy of its output.
+- `public:` `segment.Dispatch.CheckpointDocuments`: Zeus sets it when every live pod of the runner lists
+  format 2. A pod or a dispatch without it works as before.
+
 ### Changed: less CPU and memory for JSON, archives, schemas and HL7 rules
 
 Output bytes, results and error texts are the same as before.
