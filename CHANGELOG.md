@@ -21,6 +21,9 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
   records, which counts per source address, follows the same rule.
 - `public:` **Breaking:** `grpcaudit.CallerSourceIP` no longer takes the `X-Forwarded-For` value:
   `CallerSourceIP(envoyExternal, peer)`.
+- `public:` `grpcaudit.HeaderMatcher` drops a client-sent `Grpc-Metadata-X-Envoy-External-Address` and
+  `Grpc-Metadata-X-Forwarded-For`, as it does the mesh identity and entry marker. The plain headers
+  pass as before.
 - The gateway must itself ignore a caller's `X-Forwarded-For` (Istio `numTrustedProxies: 0` where no
   proxy is in front of it), or the header it sets is still the caller's choice.
 

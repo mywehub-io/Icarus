@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -136,6 +137,8 @@ func TestHeaderMatcher(t *testing.T) {
 		"Grpc-Metadata-X-Forwarded-Client-Cert", "grpc-metadata-x-forwarded-client-cert",
 		"Grpc-Metadata-Authorization", "GRPC-METADATA-AUTHORIZATION",
 		"Grpc-Metadata-X-Wehub-Audit-Entry", "x-wehub-audit-entry", "X-Forwarded-Client-Cert",
+		"Grpc-Metadata-X-Envoy-External-Address", "grpc-metadata-x-envoy-external-address",
+		"Grpc-Metadata-X-Forwarded-For",
 	} {
 		_, ok := m(k)
 		assert.False(t, ok, k)
@@ -156,6 +159,22 @@ func TestHeaderMatcher(t *testing.T) {
 	got, ok = HeaderMatcher(nil)("Grpc-Metadata-Foo")
 	assert.True(t, ok, "nil next defers to the default matcher")
 	assert.Equal(t, "Foo", got)
+}
+
+// Only the ingress gateway's own header reaches the metadata.
+func TestPrefixedAddressNeverPassesTheGateway(t *testing.T) {
+	mux := runtime.NewServeMux(EntryMarker(), runtime.WithIncomingHeaderMatcher(HeaderMatcher(nil)))
+	req := httptest.NewRequest("POST", "/v1/things", nil)
+	req.Header.Set("X-Envoy-External-Address", "203.0.113.7")
+	req.Header.Set("Grpc-Metadata-X-Envoy-External-Address", "198.51.100.7")
+	req.Header.Set("Grpc-Metadata-X-Forwarded-For", "198.51.100.7")
+
+	ctx, err := runtime.AnnotateContext(context.Background(), mux, req, full("CreateThing"))
+	require.NoError(t, err)
+	md, ok := metadata.FromOutgoingContext(ctx)
+	require.True(t, ok)
+	assert.Equal(t, []string{"203.0.113.7"}, md.Get("x-envoy-external-address"))
+	assert.NotContains(t, strings.Join(md.Get("x-forwarded-for"), ","), "198.51.100.7")
 }
 
 func TestEntryMarkerThroughGateway(t *testing.T) {
