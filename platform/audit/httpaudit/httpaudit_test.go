@@ -123,6 +123,7 @@ func TestWriteAtEntryIsRecorded(t *testing.T) {
 		"X-Forwarded-Client-Cert":  gwXFCC,
 		"Idempotency-Key":          "idem-1",
 		"X-Envoy-External-Address": "203.0.113.5",
+		"X-Forwarded-For":          "198.51.100.1, 203.0.113.5",
 		"User-Agent":               "wehub-cli/1.0",
 	})
 	events := h.events()

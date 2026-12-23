@@ -58,7 +58,6 @@ const (
 	mdIdempotencyKey = "idempotency-key"
 	mdRequestID      = "x-request-id"
 	mdEnvoyExternal  = "x-envoy-external-address"
-	mdForwardedFor   = "x-forwarded-for"
 	mdGatewayUA      = "grpcgateway-user-agent"
 	mdUserAgent      = "user-agent"
 )
@@ -324,7 +323,7 @@ func record(ctx context.Context, cfg Config, rec *hook.Recorder, principals hook
 		ClientID:      id.ClientID,
 		RequestID:     firstOf(md, mdIdempotencyKey, mdRequestID),
 		UserAgent:     firstOf(md, mdGatewayUA, mdUserAgent),
-		SourceIP:      hook.SourceIP(firstOf(md, mdEnvoyExternal), md.Get(mdForwardedFor), peerAddr),
+		SourceIP:      hook.SourceIP(firstOf(md, mdEnvoyExternal), peerAddr),
 		Snapshot:      snap,
 	})
 }
