@@ -146,8 +146,9 @@ func EntryMarker() runtime.ServeMuxOption {
 // Grpc-Metadata-X-Forwarded-Client-Cert, Grpc-Metadata-Authorization or
 // Grpc-Metadata-X-Wehub-Audit-Entry, nor the same headers without the prefix, since mesh identity
 // and the entry marker must never come from a client. It forwards X-Request-Id, Idempotency-Key,
-// X-Envoy-External-Address and X-Forwarded-For as they are, and defers everything else to next
-// (runtime.DefaultHeaderMatcher when next is nil).
+// X-Envoy-External-Address and X-Forwarded-For as they are, but never the two address headers with
+// the prefix: the caller's address comes from the ingress gateway, under the header's own name. It
+// defers everything else to next (runtime.DefaultHeaderMatcher when next is nil).
 func HeaderMatcher(next runtime.HeaderMatcherFunc) runtime.HeaderMatcherFunc {
 	if next == nil {
 		next = runtime.DefaultHeaderMatcher
@@ -158,6 +159,8 @@ func HeaderMatcher(next runtime.HeaderMatcherFunc) runtime.HeaderMatcherFunc {
 			runtime.MetadataHeaderPrefix+"X-Forwarded-Client-Cert",
 			runtime.MetadataHeaderPrefix+"Authorization",
 			runtime.MetadataHeaderPrefix+"X-Wehub-Audit-Entry",
+			runtime.MetadataHeaderPrefix+"X-Envoy-External-Address",
+			runtime.MetadataHeaderPrefix+"X-Forwarded-For",
 			"X-Forwarded-Client-Cert",
 			"X-Wehub-Audit-Entry"):
 			return "", false
