@@ -13,6 +13,17 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Fixed: a caller could choose the source address in its audit records
+
+- `public:` An audit record's source address is `X-Envoy-External-Address`, which the gateway sets, or
+  the TCP peer. `X-Forwarded-For` is never read. Before, its last public entry was used when the
+  gateway saw a private address, and a caller can write that entry. The limit on repeated denial
+  records, which counts per source address, follows the same rule.
+- `public:` **Breaking:** `grpcaudit.CallerSourceIP` no longer takes the `X-Forwarded-For` value:
+  `CallerSourceIP(envoyExternal, peer)`.
+- The gateway must itself ignore a caller's `X-Forwarded-For` (Istio `numTrustedProxies: 0` where no
+  proxy is in front of it), or the header it sets is still the caller's choice.
+
 ### Checkpoints can list a node by its output document
 
 - `public:` `segment.CheckpointFormatDocuments` (2), `DoneNode.Document` and `DoneNode.Fired`: a checkpoint

@@ -307,7 +307,8 @@ func TestWriteAtEntryIsRecorded(t *testing.T) {
 
 func TestEntryByPrincipalAndFallbacks(t *testing.T) {
 	h := newHarness(t, Identity{})
-	ctx := xfccCtx(gatewayID, "x-request-id", "req-2", "x-forwarded-for", "10.0.0.1, 198.51.100.9", "user-agent", "curl/8")
+	ctx := xfccCtx(gatewayID, "x-request-id", "req-2", "x-envoy-external-address", "10.244.5.9",
+		"x-forwarded-for", "198.51.100.9, 10.244.5.9", "user-agent", "curl/8")
 	err := h.call(ctx, "DeleteThing", func(ctx context.Context) error {
 		audit.RecordDecision(ctx, "thing", "delete", "t-9", true)
 		audit.SetResource(ctx, "thing", "t-override")
@@ -322,7 +323,7 @@ func TestEntryByPrincipalAndFallbacks(t *testing.T) {
 	assert.Equal(t, auditpb.Outcome_OUTCOME_REFUSED, ev.GetOutcome())
 	assert.Equal(t, uint32(codes.FailedPrecondition), ev.GetCode())
 	assert.Equal(t, "req-2", ev.GetRequestId())
-	assert.Equal(t, []byte{198, 51, 100, 9}, ev.GetSourceIp(), "the last x-forwarded-for element")
+	assert.Equal(t, []byte{10, 244, 5, 9}, ev.GetSourceIp(), "a public x-forwarded-for entry is the caller's own claim")
 	assert.Equal(t, "curl/8", ev.GetUserAgent())
 	assert.Equal(t, "t-override", ev.GetResource().GetId(), "SetResource wins over the decision")
 	assert.Equal(t, "IN_USE", ev.GetReason())
@@ -332,7 +333,7 @@ func TestEntryByPrincipalAndFallbacks(t *testing.T) {
 
 func TestPeerAddressIsTheLastFallback(t *testing.T) {
 	h := newHarness(t, Identity{ActorID: "svc", ActorType: auditpb.ActorType_ACTOR_TYPE_SERVICE_ACCOUNT, ClientID: orgID})
-	ctx := peer.NewContext(entryCtx(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("2001:db8::1"), Port: 443}})
+	ctx := peer.NewContext(entryCtx("x-forwarded-for", "198.51.100.1"), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("2001:db8::1"), Port: 443}})
 	require.NoError(t, h.call(ctx, "UpdateThing", func(context.Context) error { return nil }))
 	events := h.events()
 	require.Len(t, events, 1)

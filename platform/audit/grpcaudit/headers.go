@@ -25,15 +25,11 @@ func SafeCallerHeaders(userAgent, forwardedFor, envoyExternal string) (ua, xff, 
 	return ua, xff, envoy
 }
 
-// CallerSourceIP picks the caller's address the way the audit hook does. A public
-// X-Envoy-External-Address wins. Otherwise the rightmost public address in forwardedFor
-// (one header value, comma-separated) is used. A value that is not an IP is ignored.
-func CallerSourceIP(envoyExternal, forwardedFor, peer string) []byte {
-	var xff []string
-	if strings.TrimSpace(forwardedFor) != "" {
-		xff = []string{forwardedFor}
-	}
-	return hook.SourceIP(envoyExternal, xff, peer)
+// CallerSourceIP picks the caller's address the way the audit hook does: envoyExternal
+// (X-Envoy-External-Address, set by the gateway) when it is an IP, otherwise peer.
+// X-Forwarded-For is not taken: the caller writes it.
+func CallerSourceIP(envoyExternal, peer string) []byte {
+	return hook.SourceIP(envoyExternal, peer)
 }
 
 func forwardedAllIPs(xff string) bool {

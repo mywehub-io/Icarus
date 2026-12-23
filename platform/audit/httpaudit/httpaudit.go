@@ -121,7 +121,7 @@ func record(cfg Config, rec *hook.Recorder, r *http.Request, status int, col *au
 		ClientID:      id.ClientID,
 		RequestID:     firstHeader(r, "Idempotency-Key", "X-Request-Id"),
 		UserAgent:     r.UserAgent(),
-		SourceIP:      hook.SourceIP(r.Header.Get("X-Envoy-External-Address"), r.Header.Values("X-Forwarded-For"), r.RemoteAddr),
+		SourceIP:      hook.SourceIP(r.Header.Get("X-Envoy-External-Address"), r.RemoteAddr),
 		Snapshot:      col.Snapshot(),
 	})
 }

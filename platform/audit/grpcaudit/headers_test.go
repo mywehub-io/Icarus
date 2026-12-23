@@ -26,3 +26,9 @@ func TestSafeCallerHeaders(t *testing.T) {
 	assert.Empty(t, xff)
 	assert.Empty(t, envoy)
 }
+
+func TestCallerSourceIP(t *testing.T) {
+	assert.Equal(t, []byte{203, 0, 113, 7}, CallerSourceIP("203.0.113.7", "192.0.2.1:443"))
+	assert.Equal(t, []byte{192, 0, 2, 1}, CallerSourceIP("", "192.0.2.1:443"))
+	assert.Nil(t, CallerSourceIP("", ""))
+}

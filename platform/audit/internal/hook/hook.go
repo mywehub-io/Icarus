@@ -211,72 +211,15 @@ func ClientIDBytes(s string) ([]byte, bool) {
 	return id[:], true
 }
 
-// SourceIP picks the caller's address. A public X-Envoy-External-Address is the edge
-// Envoy's view of the client and wins: a caller can put anything in X-Forwarded-For, and
-// that header is not trusted over it. A private envoy address is the previous pod in the
-// mesh, so the client is the rightmost public address in X-Forwarded-For (the one a proxy
-// appended; a spoofed address sits to its left). With no public address, the envoy address,
-// then the last forwarded address, then the peer, is kept so the record still names the hop.
-// It returns 4 bytes for IPv4, 16 for IPv6, or nil.
-func SourceIP(envoyExternal string, forwardedFor []string, peerAddr string) []byte {
-	if ip := publicIP(envoyExternal); ip != nil {
-		return ip
-	}
-	if ip := rightmostPublic(forwardedFor); ip != nil {
-		return ip
-	}
+// SourceIP picks the caller's address: X-Envoy-External-Address, which the gateway sets to the
+// address it saw and never takes from the caller, or else the TCP peer. A private address is kept
+// as it is: a caller inside the cluster really has one. X-Forwarded-For is never read, because the
+// caller writes it. It returns 4 bytes for IPv4, 16 for IPv6, or nil.
+func SourceIP(envoyExternal, peerAddr string) []byte {
 	if ip := ParseIP(envoyExternal); ip != nil {
 		return ip
 	}
-	if ip := rightmostIP(forwardedFor); ip != nil {
-		return ip
-	}
 	return ParseIP(peerAddr)
-}
-
-// publicIP parses s and returns it when it is a global unicast address that is not a
-// private, loopback or link-local range. Otherwise nil.
-func publicIP(s string) []byte {
-	addr, ok := parseAddr(s)
-	if !ok || !isPublicClient(addr) {
-		return nil
-	}
-	return addrBytes(addr)
-}
-
-func rightmostPublic(values []string) []byte {
-	var found []byte
-	for _, addr := range forwardedAddrs(values) {
-		if isPublicClient(addr) {
-			found = addrBytes(addr)
-		}
-	}
-	return found
-}
-
-func rightmostIP(values []string) []byte {
-	var found []byte
-	for _, addr := range forwardedAddrs(values) {
-		found = addrBytes(addr)
-	}
-	return found
-}
-
-func forwardedAddrs(values []string) []netip.Addr {
-	var out []netip.Addr
-	for _, v := range values {
-		for _, part := range strings.Split(v, ",") {
-			if addr, ok := parseAddr(part); ok {
-				out = append(out, addr)
-			}
-		}
-	}
-	return out
-}
-
-func isPublicClient(addr netip.Addr) bool {
-	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() &&
-		!addr.IsLinkLocalUnicast() && !addr.IsLinkLocalMulticast()
 }
 
 func addrBytes(addr netip.Addr) []byte {
