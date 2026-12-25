@@ -10,14 +10,24 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// MaxIdleConnsPerStorageHost is how many idle connections the blob clients keep open to one
-// storage account.
+// MaxConnsPerStorageHost is the most connections the blob clients of one process open to one
+// storage account, and also how many they keep open to reuse. A request past it waits for a
+// connection to come free.
 //
-// azcore's default transport keeps 10. Every unit on a pod reads and writes the same account,
-// and the document lane writes node documents concurrently alongside the units' own reads and
-// writes, so with 10 most requests past the tenth would open a new TLS connection and throw it
-// away after use.
-const MaxIdleConnsPerStorageHost = 64
+// The two are one number on purpose. When more connections may be open than are kept, a burst
+// closes the extra ones as soon as they are idle and opens them again a moment later, and every
+// request that opens one pays for a TLS handshake just when the process has most to do.
+//
+// Everything in the process that uses the account shares it. Code that runs storage requests in the
+// background should size itself as a share of it, so that a request a caller waits for does not
+// queue behind background work.
+//
+// A request must not hold a connection to the account while it waits for another one: enough of
+// them at once would wait for each other. The downloads of this package read the whole body before
+// they return, so they never do.
+//
+// azcore's default transport keeps 10 and has no cap.
+const MaxConnsPerStorageHost = 256
 
 // sharedHTTPClient is the one HTTP client every blob client in the process uses: the service
 // client and the per-URL clients built for ranged reads, so all of them draw on one pool of warm
@@ -25,8 +35,8 @@ const MaxIdleConnsPerStorageHost = 64
 var sharedHTTPClient = newSharedHTTPClient()
 
 // newSharedHTTPClient copies azcore's default HTTP client (azcore runtime
-// transport_default_http_client.go), HTTP/2 health-check ping included, except for the idle
-// pool: MaxIdleConnsPerStorageHost per host, and a total that leaves room for it.
+// transport_default_http_client.go), HTTP/2 health-check ping included, except for the pool:
+// MaxConnsPerStorageHost per host, and an idle total that leaves room for a second host.
 func newSharedHTTPClient() *http.Client {
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
@@ -35,8 +45,9 @@ func newSharedHTTPClient() *http.Client {
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
 		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          2 * MaxIdleConnsPerStorageHost,
-		MaxIdleConnsPerHost:   MaxIdleConnsPerStorageHost,
+		MaxIdleConns:          2 * MaxConnsPerStorageHost,
+		MaxIdleConnsPerHost:   MaxConnsPerStorageHost,
+		MaxConnsPerHost:       MaxConnsPerStorageHost,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,

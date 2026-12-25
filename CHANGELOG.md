@@ -13,6 +13,14 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Changed: one limit on the connections to a storage account
+
+- `public:` The blob clients of a process open at most 256 connections to one storage account and keep
+  all of them for reuse; a request past that waits for one. Before, 64 were kept and any number could be
+  open, so a burst past 64 closed connections and opened them again, one TLS handshake each.
+- `public:` **Breaking:** `storage.MaxConnsPerStorageHost` replaces `storage.MaxIdleConnsPerStorageHost`.
+  Background storage work should size itself as a share of it.
+
 ### Fixed: a caller could choose the source address in its audit records
 
 - `public:` An audit record's source address is `X-Envoy-External-Address`, which the gateway sets, or
