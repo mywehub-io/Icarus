@@ -37,13 +37,18 @@ var ErrCopyFailed = errors.New("server-side copy failed")
 // when zero). The result gets contentType and metadata, not the source's.
 //
 // An error wrapping ErrCopyNotStarted means nothing was written and the caller may stream the
-// bytes instead. An error wrapping ErrCopyFailed means the destination may hold a partial blob;
-// CopyFromURL deletes it before returning.
+// bytes instead. With SmallFilesOn that is the answer for a run's file of up to SmallFileMaxBytes:
+// the service cannot copy into the table. An error wrapping ErrCopyFailed means the destination may
+// hold a partial blob; CopyFromURL deletes it before returning.
 func (a *AzureBlobClient) CopyFromURL(ctx context.Context, blobPath, sourceURL, contentType string, size int64, timeout time.Duration, metadata map[string]string) (string, error) {
 	if sourceURL == "" {
 		return "", fmt.Errorf("source URL is required")
 	}
 	contentType = contentTypeOrDefault(contentType)
+	key, isRunFile := a.runFile(blobPath)
+	if isRunFile && a.small.save && size >= 0 && size <= SmallFileMaxBytes {
+		return "", fmt.Errorf("%w: a small run file is saved by its bytes", ErrCopyNotStarted)
+	}
 	async := size < 0 || size > CopyFromURLSyncMaxBytes
 	ctx, op := a.startOp(ctx, spanBlobCopy, logInfo,
 		attribute.String("blob.path", blobPath),
@@ -56,7 +61,14 @@ func (a *AzureBlobClient) CopyFromURL(ctx context.Context, blobPath, sourceURL, 
 		return "", err
 	}
 	dst := a.client.ServiceClient().NewContainerClient(a.containerName).NewBlobClient(blobPath)
-	if err := CopyBlob(ctx, dst, sourceURL, contentType, size, timeout, metadata); err != nil {
+	copyBlob := func() error { return CopyBlob(ctx, dst, sourceURL, contentType, size, timeout, metadata) }
+	var err error
+	if isRunFile {
+		err = a.small.saveBlob(ctx, key, copyBlob)
+	} else {
+		err = copyBlob()
+	}
+	if err != nil {
 		op.finish(err)
 		return "", err
 	}

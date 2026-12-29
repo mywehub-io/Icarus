@@ -76,7 +76,7 @@ func NewBlobReaderAt(ctx context.Context, src RangeDownloader, blobURL string, s
 	}
 	return &BlobReaderAt{
 		ctx:       ctx,
-		src:       src,
+		src:       oneCopy(src, blobURL),
 		blobURL:   blobURL,
 		size:      size,
 		chunkSize: DefaultReadAheadBytes,

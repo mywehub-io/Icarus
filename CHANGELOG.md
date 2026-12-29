@@ -13,6 +13,20 @@ Each entry is tagged `` `public:` `` or `` `internal:` ``:
 
 ## [Unreleased]
 
+### Added: small run files in Azure Table Storage
+
+- `public:` `storage.AccountConfig.SmallFiles` keeps the files of a run of up to 64 KB in a table of the same
+  account: `off` (the default, nothing changes), `read` (saves blobs, reads both) or `on`. Paths, URLs and
+  the client's methods stay the same. Give every reader `read` before any writer gets `on`. See
+  [pkg/storage/README.md](pkg/storage/README.md#small-run-files-in-a-table).
+- `public:` With `on`, the table and blob storage stand in for each other: a save that one has not confirmed
+  after 250 ms, or refuses, also goes to the other (up to 704 KB from blob storage to the table), and a
+  read that the table does not answer tries blob storage and asks the table again.
+- `public:` `storage.Account.SmallFiles` lists and deletes files in the table, for a service that cleans up.
+- `public:` With `on`, `AzureBlobClient.CopyFromURL` returns `ErrCopyNotStarted` for a run file of up to 64 KB.
+- `public:` Spans and log lines of run files carry `blob.store` when the setting is `read` or `on`.
+- `internal:` `aztables` v1.4.1 is a direct dependency.
+
 ### Changed: one limit on the connections to a storage account
 
 - `public:` The blob clients of a process open at most 256 connections to one storage account and keep

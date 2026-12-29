@@ -75,6 +75,7 @@ func NewRangeReader(ctx context.Context, src RangeDownloader, blobURL string, of
 		ctx = context.Background()
 	}
 
+	src = oneCopy(src, blobURL)
 	ctx, cancel := context.WithCancel(ctx)
 	r := &RangeReader{
 		cancel: cancel,
