@@ -135,12 +135,7 @@ func (r *Recorder) Record(ctx context.Context, c Call) {
 	if c.ActorID == "" {
 		ev.Actor.Type = auditpb.ActorType_ACTOR_TYPE_UNSPECIFIED
 	}
-	switch {
-	case s.ResourceSet:
-		ev.Resource = &auditpb.Resource{Type: s.ResourceType, Id: s.ResourceID}
-	case s.Decision != nil:
-		ev.Resource = &auditpb.Resource{Type: s.Decision.GetResourceType(), Id: s.Decision.GetResourceId()}
-	}
+	ev.Resource = eventResource(c)
 
 	extra := map[string]string{}
 	org, valid := ClientIDBytes(c.ClientID)
@@ -169,6 +164,33 @@ func (r *Recorder) Record(ctx context.Context, c Call) {
 		ctx = audit.WithResourceName(ctx, s.ResourceName)
 	}
 	r.emitter.Emit(ctx, ev, mode)
+}
+
+// eventResource is the instance the event names. A handler's SetResource wins, including when it
+// names the organisation itself (the audit log, a retention setting). Otherwise the deciding
+// check's resource is used. A failed call that never named an instance does not wear the
+// organisation as that id: an organisation-scoped check records the organisation, and a create
+// that did not happen has no instance. The type stays, so the record still says what was
+// attempted, and the organisation stays on the decision. A check that named one instance is kept
+// whether the call succeeded or failed.
+func eventResource(c Call) *auditpb.Resource {
+	s := c.Snapshot
+	if s.ResourceSet {
+		return &auditpb.Resource{Type: s.ResourceType, Id: s.ResourceID}
+	}
+	d := s.Decision
+	if d == nil {
+		return nil
+	}
+	id := d.GetResourceId()
+	failed := c.Denied || c.Outcome != auditpb.Outcome_OUTCOME_OK
+	if failed && id != "" && id == c.ClientID {
+		id = ""
+	}
+	if d.GetResourceType() == "" && id == "" {
+		return nil
+	}
+	return &auditpb.Resource{Type: d.GetResourceType(), Id: id}
 }
 
 // MergeAttrs returns base plus extra in at most audit.MaxAttrs keys. Extra keys always survive;
