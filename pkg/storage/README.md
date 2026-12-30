@@ -1,6 +1,6 @@
 # pkg/storage
 
-Azure Blob Storage client for large Icarus result payloads.
+Azure Blob Storage client for large Icarus result payloads, and for the files of a run.
 
 ## `BlobStorageClient` interface
 
@@ -54,6 +54,7 @@ account, err := storage.OpenAccount(storage.AccountConfig{
 	AccountURL:       cfg.Storage.AccountURL,
 	ClientID:         cfg.Storage.Entra.ClientID,
 	TenantID:         cfg.Storage.Entra.TenantID,
+	SmallFiles:       cfg.Storage.SmallFiles, // "off" (default), "read" or "on"
 })
 client, err := account.Container("elysium", logger) // *AzureBlobClient
 sdk, err := account.Client()                        // *azblob.Client
@@ -62,6 +63,78 @@ sdk, err := account.Client()                        // *azblob.Client
 The choice between the two clients above, made in one place. Services configure storage through it.
 An unknown `Auth` is an error, never a fallback to the key. A service whose storage is optional tests
 `AccountConfig.Configured()`, not the connection string.
+
+## Small run files in a table
+
+Azure charges a blob write by the request, whatever its size, and most files of a run are a few KB.
+`AccountConfig.SmallFiles` keeps them in Azure Table Storage in the same account, where a write costs a
+small fraction of that. Paths, blob URLs and the client's methods stay the same.
+
+| `SmallFiles` | Saves | Reads and deletes |
+|---|---|---|
+| `off` (default) | blob storage | blob storage |
+| `read` | blob storage | both |
+| `on` | the table for a file of up to 64 KB, blob storage for a larger one | both |
+
+**Rollout:** give every process that reads or deletes run files `read` before any process gets `on`. After
+that, `read` is always a safe step back, and `off` is not: a process that is off does not see files in the
+table.
+
+**What it covers:** paths `results/{workflow}/{run}/...` in the client's own container, with ids of letters,
+digits, `-` and `.`. Any other file is a blob, as is one whose name does not fit a row key (512 characters,
+with each character other than letters, digits, `.`, `_`, `-` and `/` counting as three or more).
+
+**Each store stands in for the other.** Both can stall for seconds while the service moves data between its
+servers. A request that has no answer after 250 ms, or fails, also goes to the other store. The first store to
+confirm a save ends the wait. A read uses the blob only if the table has no row, fails, or is silent for a
+second, because the blob can be the older copy:
+
+| Request | First | Then |
+|---|---|---|
+| Save, up to 64 KB | table | blob storage |
+| Save, up to 704 KB | blob storage | table |
+| Save, larger | blob storage | nothing: a row cannot hold it |
+| Read | table | blob storage, and the table again |
+
+A read asks the table again after 250 ms, 750 ms, 1.75 s and 3.75 s: during a stall, requests the service
+already has can hang for seconds while new ones are answered at once. A save is not repeated, because one that
+hangs could still land on top of a later one.
+
+A file is reported missing only when both stores say so, with the blob service's own 404; a table that did not
+answer is an error.
+
+**Under load** the second requests must not make things worse:
+
+- A stall is often of a few key ranges, so each of the 16 has its own limits: 16 saves and 24 reads at once in a
+  process, and 128 saves in all. Saves past them wait and share requests. A range that has all 16 under way and
+  answers none sends the next files straight to blob storage, as does a queue of 32 MB.
+- When most requests are slow, the process is short of CPU or the whole service is slow, and the 250 ms grow to
+  three times what a typical request takes, up to 2 s.
+- A request nobody waits for any more may finish within a second. Cancelling it would close its connection, and
+  opening new ones is what a busy process can afford least.
+
+What this cannot hide: a small file is usually only in the table, so it cannot be read while its key range
+answers nothing; and when both stores stall at once, a save waits for the first of them to answer.
+
+**One path, two stores.** A row is the newest copy of its file, so reads ask the table first. A path can be
+saved twice, when a step is redelivered: a file saved as a blob is reported as saved once no older row is left
+at its path. `small_files.go` has the rules and the gaps they leave when the table fails or stays silent.
+
+**Batches.** A save waits up to 1 ms for others of the same run and goes with them in one request, in the order
+they were made. `UploadResult` and `UploadStream` return once the service has confirmed the file, as before.
+
+**Needs:** the table `runfiles{container}` (letters and digits only, so `elysium` gives `runfileselysium`). With
+the account key it is created before the first save. With Entra it must exist, and the identity needs Storage
+Table Data Contributor on it. The endpoint is the connection string's `TableEndpoint`, or the blob endpoint with
+`blob` replaced by `table`.
+
+**`CopyFromURL`** returns `ErrCopyNotStarted` for a run file of up to 64 KB when `on`: the service cannot copy
+into a table, so the caller streams it. A signed blob URL likewise does not reach a file in the table.
+
+**Cleaning up.** `Account.SmallFiles(container, logger)` lists workflows, runs and files in the table and deletes a
+run's rows. It never touches blob storage, which may hold other files of the same run and copies of these.
+
+Spans and log lines carry `blob.store`, `table` or `blob`, for the store that served the request.
 
 ## `RangeReader`
 

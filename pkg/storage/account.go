@@ -3,8 +3,10 @@ package storage
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/data/aztables"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"go.uber.org/zap"
 
@@ -32,6 +34,17 @@ type AccountConfig struct {
 	// account is annotated with (pkg/workloadidentity).
 	ClientID string
 	TenantID string
+	// SmallFiles is SmallFilesOff, SmallFilesRead or SmallFilesOn: whether the small files of a run are
+	// kept in a table of the account. Empty is SmallFilesOff. With AuthEntra the table must exist and
+	// the identity needs a table data role on it.
+	SmallFiles string
+}
+
+func (c AccountConfig) smallFiles() string {
+	if m := strings.ToLower(strings.TrimSpace(c.SmallFiles)); m != "" {
+		return m
+	}
+	return SmallFilesOff
 }
 
 func (c AccountConfig) auth() string {
@@ -57,6 +70,11 @@ func (c AccountConfig) Configured() bool {
 // Validate refuses an unknown Auth and a login without what it needs. It reads no environment, so a
 // configuration can be checked outside a pod.
 func (c AccountConfig) Validate() error {
+	switch c.smallFiles() {
+	case SmallFilesOff, SmallFilesRead, SmallFilesOn:
+	default:
+		return fmt.Errorf("storage small files %q: want %q, %q or %q", c.SmallFiles, SmallFilesOff, SmallFilesRead, SmallFilesOn)
+	}
 	switch c.auth() {
 	case AuthKey:
 		if strings.TrimSpace(c.ConnectionString) == "" {
@@ -79,6 +97,12 @@ type Account struct {
 	cfg        AccountConfig
 	cred       azcore.TokenCredential
 	serviceURL string
+
+	// tableURL is the account's table endpoint, empty with SmallFilesOff.
+	tableURL string
+	// small holds one smallFiles for each container, so that its clients share one queue.
+	smallMu sync.Mutex
+	small   map[string]*smallFiles
 }
 
 // OpenAccount validates cfg and prepares its credential. It sends no request.
@@ -91,7 +115,11 @@ func OpenAccount(cfg AccountConfig) (*Account, error) {
 		if err != nil {
 			return nil, fmt.Errorf("storage auth %q: %w", AuthEntra, err)
 		}
-		return OpenAccountWithCredential(cfg.AccountURL, cred)
+		a, err := OpenAccountWithCredential(cfg.AccountURL, cred)
+		if err != nil {
+			return nil, err
+		}
+		return a.withSmallFiles(cfg.smallFiles(), "")
 	}
 	cfg.ConnectionString = tidyConnectionString(cfg.ConnectionString)
 	params := parseConnectionString(cfg.ConnectionString)
@@ -99,7 +127,20 @@ func OpenAccount(cfg AccountConfig) (*Account, error) {
 	if serviceURL == "" && params["AccountName"] != "" {
 		serviceURL = fmt.Sprintf("https://%s.blob.core.windows.net", params["AccountName"])
 	}
-	return &Account{cfg: cfg, serviceURL: strings.TrimRight(serviceURL, "/")}, nil
+	a := &Account{cfg: cfg, serviceURL: strings.TrimRight(serviceURL, "/")}
+	return a.withSmallFiles(cfg.smallFiles(), params["TableEndpoint"])
+}
+
+func (a *Account) withSmallFiles(mode, tableEndpointSetting string) (*Account, error) {
+	a.cfg.SmallFiles = mode
+	if mode == SmallFilesOff {
+		return a, nil
+	}
+	var err error
+	if a.tableURL, err = tableEndpoint(tableEndpointSetting, a.serviceURL); err != nil {
+		return nil, fmt.Errorf("storage small files %q: %w", mode, err)
+	}
+	return a, nil
 }
 
 // tidyConnectionString drops the space around a connection string's parts and the parts that are
@@ -137,10 +178,57 @@ func (a *Account) ServiceURL() string { return a.serviceURL }
 
 // Container returns an AzureBlobClient on the named container.
 func (a *Account) Container(name string, logger *zap.Logger) (*AzureBlobClient, error) {
+	var (
+		client *AzureBlobClient
+		err    error
+	)
 	if a.cred != nil {
-		return NewAzureBlobClientWithCredential(a.serviceURL, name, a.cred, logger)
+		client, err = NewAzureBlobClientWithCredential(a.serviceURL, name, a.cred, logger)
+	} else {
+		client, err = NewAzureBlobClient(a.cfg.ConnectionString, name, logger)
 	}
-	return NewAzureBlobClient(a.cfg.ConnectionString, name, logger)
+	if err != nil {
+		return nil, err
+	}
+	if client.small, err = a.smallFilesOf(name, logger); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+// smallFilesOf returns the small files of a container, or nil with SmallFilesOff.
+func (a *Account) smallFilesOf(container string, logger *zap.Logger) (*smallFiles, error) {
+	if a.tableURL == "" {
+		return nil, nil
+	}
+	a.smallMu.Lock()
+	defer a.smallMu.Unlock()
+	if s := a.small[container]; s != nil {
+		return s, nil
+	}
+	var (
+		client *aztables.Client
+		err    error
+		url    = a.tableURL + "/" + tableName(container)
+	)
+	if a.cred != nil {
+		client, err = aztables.NewClient(url, a.cred, tableClientOptions(false))
+	} else {
+		params := parseConnectionString(a.cfg.ConnectionString)
+		var key *aztables.SharedKeyCredential
+		if key, err = aztables.NewSharedKeyCredential(params["AccountName"], params["AccountKey"]); err == nil {
+			client, err = aztables.NewClientWithSharedKey(url, key, tableClientOptions(strings.HasPrefix(strings.ToLower(url), "http://")))
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to create table client: %w", err)
+	}
+	s := newSmallFiles(&azureTable{client: client, create: a.cred == nil}, a.cfg.SmallFiles, logger)
+	if a.small == nil {
+		a.small = map[string]*smallFiles{}
+	}
+	a.small[container] = s
+	return s, nil
 }
 
 // Client returns the Azure SDK's own client for the account, for what AzureBlobClient does not offer:

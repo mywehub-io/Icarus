@@ -16,6 +16,9 @@ covers the packages Icarus keeps.
 For local development with Azurite, use an `http://` endpoint in the connection string.
 The client detects `http://` and sets `InsecureAllowCredentialWithHTTP`.
 
+Services open storage through `storage.AccountConfig`, whose `SmallFiles` (`off`, `read` or `on`) keeps small run
+files in a table: see [pkg/storage](../pkg/storage/README.md#small-run-files-in-a-table).
+
 ## Schema engine (`pkg/schema`)
 
 No environment variables. All configuration is passed via `ProcessOptions`:

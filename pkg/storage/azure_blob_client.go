@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -120,6 +121,9 @@ type AzureBlobClient struct {
 	sharedKey *azblob.SharedKeyCredential
 	token     azcore.TokenCredential
 
+	// small keeps the container's small run files, and is nil when every file is a blob.
+	small *smallFiles
+
 	// initMu guards containerInit. One client is shared across concurrently executing
 	// units, so the unsynchronised check-and-set this replaced was a genuine data race
 	// on every upload, not merely a theoretical one. A client with an Entra credential starts
@@ -231,33 +235,49 @@ func (a *AzureBlobClient) UploadResult(ctx context.Context, blobPath string, dat
 	ctx, op := a.startOp(ctx, spanBlobPut, logInfo, attribute.String("blob.path", blobPath))
 	op.bytes(len(data))
 
-	if err := a.ensureContainer(ctx); err != nil {
+	if key, ok := a.runFile(blobPath); ok {
+		store, err := a.small.saveFile(ctx, key, data, true, func(ctx context.Context, data []byte) error {
+			return a.uploadBlob(ctx, blobPath, data, contentTypeForPath(blobPath), metadata)
+		})
+		op.attr(attribute.String("blob.store", store))
 		op.finish(err)
+		if err != nil {
+			return "", err
+		}
+		return a.URLFor(blobPath), nil
+	}
+
+	err := a.uploadBlob(ctx, blobPath, data, contentTypeForPath(blobPath), metadata)
+	op.finish(err)
+	if err != nil {
 		return "", err
 	}
+	return a.URLFor(blobPath), nil
+}
 
-	containerClient := a.client.ServiceClient().NewContainerClient(a.containerName)
-	blobClient := containerClient.NewBlockBlobClient(blobPath)
-
+// uploadBlob stores data as a blob of the configured container.
+func (a *AzureBlobClient) uploadBlob(ctx context.Context, blobPath string, data []byte, contentType string, metadata map[string]string) error {
+	if err := a.ensureContainer(ctx); err != nil {
+		return err
+	}
+	blobClient := a.client.ServiceClient().NewContainerClient(a.containerName).NewBlockBlobClient(blobPath)
 	_, err := blobClient.UploadBuffer(ctx, data, &azblob.UploadBufferOptions{
-		Metadata: metadataPointers(metadata),
-		HTTPHeaders: &blob.HTTPHeaders{
-			BlobContentType: to.Ptr(contentTypeForPath(blobPath)),
-		},
+		Metadata:    metadataPointers(metadata),
+		HTTPHeaders: &blob.HTTPHeaders{BlobContentType: to.Ptr(contentType)},
 	})
 	if err != nil {
-		op.finish(err)
-		return "", fmt.Errorf("blob upload failed: %w", err)
+		return fmt.Errorf("blob upload failed: %w", err)
 	}
-
-	op.finish(nil)
-	return blobClient.URL(), nil
+	return nil
 }
 
 // UploadStream uploads from body without buffering the whole payload in memory.
 //
 // UploadBuffer requires the caller to hold every byte at once, which is the write-side
 // half of the memory problem this package's ranged reads address on the read side.
+//
+// With SmallFilesOn the first 704 KB of a run's file are read before anything is sent: only a file
+// that ends within them can go to the table.
 func (a *AzureBlobClient) UploadStream(ctx context.Context, blobPath string, body io.Reader, contentType string, metadata map[string]string) (string, error) {
 	if body == nil {
 		return "", fmt.Errorf("body is required")
@@ -269,6 +289,29 @@ func (a *AzureBlobClient) UploadStream(ctx context.Context, blobPath string, bod
 		attribute.String("blob.content_type", contentType),
 		attribute.Bool("blob.streamed", true),
 	)
+
+	key, isRunFile := a.runFile(blobPath)
+	if isRunFile && a.small.save {
+		head, err := io.ReadAll(io.LimitReader(body, maxRowBytes+1))
+		if err != nil {
+			op.bytes(len(head))
+			op.finish(err)
+			return "", fmt.Errorf("blob stream upload failed: %w", err)
+		}
+		if len(head) <= maxRowBytes {
+			op.bytes(len(head))
+			store, err := a.small.saveFile(ctx, key, head, false, func(ctx context.Context, data []byte) error {
+				return a.uploadBlob(ctx, blobPath, data, contentType, metadata)
+			})
+			op.attr(attribute.String("blob.store", store))
+			op.finish(err)
+			if err != nil {
+				return "", err
+			}
+			return a.URLFor(blobPath), nil
+		}
+		body = io.MultiReader(bytes.NewReader(head), body)
+	}
 
 	if err := a.ensureContainer(ctx); err != nil {
 		op.finish(err)
@@ -282,12 +325,21 @@ func (a *AzureBlobClient) UploadStream(ctx context.Context, blobPath string, bod
 	// upload would carry no size at all, since the caller never knew one.
 	counter := &countingReader{r: body}
 
-	_, err := blobClient.UploadStream(ctx, counter, &azblob.UploadStreamOptions{
-		Metadata: metadataPointers(metadata),
-		HTTPHeaders: &blob.HTTPHeaders{
-			BlobContentType: to.Ptr(contentType),
-		},
-	})
+	upload := func() error {
+		_, err := blobClient.UploadStream(ctx, counter, &azblob.UploadStreamOptions{
+			Metadata: metadataPointers(metadata),
+			HTTPHeaders: &blob.HTTPHeaders{
+				BlobContentType: to.Ptr(contentType),
+			},
+		})
+		return err
+	}
+	var err error
+	if isRunFile {
+		err = a.small.saveBlob(ctx, key, upload)
+	} else {
+		err = upload()
+	}
 	op.bytes(int(counter.n))
 	if err != nil {
 		op.finish(err)
@@ -316,29 +368,45 @@ func (a *AzureBlobClient) DownloadRange(ctx context.Context, blobURL string, off
 		attribute.Int64("blob.range_count", count),
 	)
 
-	blobClient, err := a.blobClientForURL(blobURL)
+	var (
+		data []byte
+		err  error
+	)
+	if key, ok := a.runFileURL(blobURL); ok {
+		var store string
+		data, store, err = readFile(ctx, a.small, key,
+			func(file []byte) ([]byte, error) { return cut(file, offset, count) },
+			func(ctx context.Context) ([]byte, error) { return a.readBlobRange(ctx, blobURL, offset, count) })
+		op.attr(attribute.String("blob.store", store))
+	} else {
+		data, err = a.readBlobRange(ctx, blobURL, offset, count)
+	}
 	if err != nil {
 		op.finish(err)
 		return nil, err
 	}
+	op.bytes(len(data))
+	op.finish(nil)
+	return data, nil
+}
 
+func (a *AzureBlobClient) readBlobRange(ctx context.Context, blobURL string, offset, count int64) ([]byte, error) {
+	blobClient, err := a.blobClientForURL(blobURL)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := blobClient.DownloadStream(ctx, &azblob.DownloadStreamOptions{
 		Range: blob.HTTPRange{Offset: offset, Count: count},
 	})
 	if err != nil {
-		op.finish(err)
 		return nil, fmt.Errorf("failed to download blob range: %w", err)
 	}
 	defer resp.Body.Close()
 
 	data, err := readBody(resp.Body, resp.ContentLength)
 	if err != nil {
-		op.finish(err)
 		return nil, fmt.Errorf("failed to read blob range: %w", err)
 	}
-
-	op.bytes(len(data))
-	op.finish(nil)
 	return data, nil
 }
 
@@ -356,7 +424,8 @@ func (a *AzureBlobClient) DownloadResult(ctx context.Context, reference string) 
 	containerClient := a.client.ServiceClient().NewContainerClient(a.containerName)
 	blobClient := containerClient.NewBlobClient(blobPath)
 
-	data, err := downloadAll(ctx, blobClient)
+	key, isRunFile := a.runFile(blobPath)
+	data, err := a.downloadFile(ctx, op, key, isRunFile, blobClient)
 	if err != nil {
 		op.finish(err)
 		return nil, err
@@ -383,7 +452,8 @@ func (a *AzureBlobClient) DownloadFromURL(ctx context.Context, blobURL string) (
 		return nil, err
 	}
 
-	data, err := downloadAll(ctx, blobClient)
+	key, isRunFile := a.runFileURL(blobURL)
+	data, err := a.downloadFile(ctx, op, key, isRunFile, blobClient)
 	if err != nil {
 		op.finish(err)
 		return nil, err
@@ -392,6 +462,18 @@ func (a *AzureBlobClient) DownloadFromURL(ctx context.Context, blobURL string) (
 	op.bytes(len(data))
 	op.finish(nil)
 	return data, nil
+}
+
+// downloadFile reads a whole file: from its blob, or for a run's file from the store that holds it.
+func (a *AzureBlobClient) downloadFile(ctx context.Context, op *blobOp, key rowKey, isRunFile bool, blobClient *blob.Client) ([]byte, error) {
+	if !isRunFile {
+		return downloadAll(ctx, blobClient)
+	}
+	data, store, err := readFile(ctx, a.small, key,
+		func(file []byte) ([]byte, error) { return file, nil },
+		func(ctx context.Context) ([]byte, error) { return downloadAll(ctx, blobClient) })
+	op.attr(attribute.String("blob.store", store))
+	return data, err
 }
 
 // BlobSize returns the blob's exact length via a properties request, transferring none
@@ -408,21 +490,56 @@ func (a *AzureBlobClient) BlobSize(ctx context.Context, blobURL string) (int64, 
 		op.finish(err)
 		return 0, err
 	}
-
-	props, err := blobClient.GetProperties(ctx, nil)
-	if err != nil {
-		op.finish(err)
-		return 0, fmt.Errorf("failed to read blob properties: %w", err)
+	fromBlob := func(ctx context.Context) (int64, error) {
+		props, err := blobClient.GetProperties(ctx, nil)
+		if err != nil {
+			return 0, fmt.Errorf("failed to read blob properties: %w", err)
+		}
+		if props.ContentLength == nil {
+			return 0, fmt.Errorf("blob properties carried no content length")
+		}
+		return *props.ContentLength, nil
 	}
-	if props.ContentLength == nil {
-		err := fmt.Errorf("blob properties carried no content length")
+
+	var size int64
+	if key, ok := a.runFileURL(blobURL); ok {
+		var store string
+		size, store, err = readFile(ctx, a.small, key,
+			func(file []byte) (int64, error) { return int64(len(file)), nil }, fromBlob)
+		op.attr(attribute.String("blob.store", store))
+	} else {
+		size, err = fromBlob(ctx)
+	}
+	if err != nil {
 		op.finish(err)
 		return 0, err
 	}
-
-	op.attr(attribute.Int64("blob.size_bytes", *props.ContentLength))
+	op.attr(attribute.Int64("blob.size_bytes", size))
 	op.finish(nil)
-	return *props.ContentLength, nil
+	return size, nil
+}
+
+// runFile returns the row of a path in the configured container. ok is false when the file can only be
+// a blob: it is no run's file, or the account keeps every file in blob storage.
+func (a *AzureBlobClient) runFile(blobPath string) (key rowKey, ok bool) {
+	if a.small == nil {
+		return rowKey{}, false
+	}
+	return runFileKey(blobPath)
+}
+
+// runFileURL is runFile for a URL. A URL in another container is always a blob.
+func (a *AzureBlobClient) runFileURL(blobURL string) (key rowKey, ok bool) {
+	prefix := a.serviceURL + "/" + a.containerName + "/"
+	if a.small == nil || len(blobURL) <= len(prefix) || !strings.EqualFold(blobURL[:len(prefix)], prefix) {
+		return rowKey{}, false
+	}
+	name, _, _ := strings.Cut(blobURL[len(prefix):], "?")
+	name, err := url.PathUnescape(name)
+	if err != nil {
+		return rowKey{}, false
+	}
+	return runFileKey(name)
 }
 
 // ErrForeignBlobURL is returned by a client with an Entra credential for a blob URL that is not on
@@ -616,13 +733,20 @@ func (a *AzureBlobClient) URLFor(blobPath string) string {
 // an error: the caller wants it gone, and it is.
 func (a *AzureBlobClient) DeleteBlob(ctx context.Context, blobPath string) error {
 	ctx, op := a.startOp(ctx, spanBlobDelete, logInfo, attribute.String("blob.path", blobPath))
-	_, err := a.client.DeleteBlob(ctx, a.containerName, blobPath, nil)
-	if err != nil {
-		var respErr *azcore.ResponseError
-		if errors.As(err, &respErr) && (respErr.ErrorCode == "BlobNotFound" || respErr.StatusCode == 404) {
-			op.finish(nil)
+	deleteBlob := func() error {
+		_, err := a.client.DeleteBlob(ctx, a.containerName, blobPath, nil)
+		if hasStatus(err, http.StatusNotFound) {
 			return nil
 		}
+		return err
+	}
+	var err error
+	if key, ok := a.runFile(blobPath); ok {
+		err = a.small.remove(ctx, key, deleteBlob) // either store may hold the file, and both may
+	} else {
+		err = deleteBlob()
+	}
+	if err != nil {
 		op.finish(err)
 		return fmt.Errorf("blob delete failed: %w", err)
 	}

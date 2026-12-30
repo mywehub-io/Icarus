@@ -24,6 +24,16 @@ blob, _ := storage.NewAzureBlobClient(connStr, "results", zap.NewNop())
 c.SetBlobStorage(blob)
 ```
 
+Small run files (`AccountConfig.SmallFiles`) also need Azurite's table service. `TestSmallFilesOnAService` covers
+them, and removes the container and table it makes:
+
+```bash
+docker run --network host -e AZURITE_ACCOUNTS=dev:a2V5 mcr.microsoft.com/azure-storage/azurite \
+  azurite --inMemoryPersistence --skipApiVersionCheck
+ICARUS_TEST_STORAGE='AccountName=dev;AccountKey=a2V5;BlobEndpoint=http://127.0.0.1:10000/dev;TableEndpoint=http://127.0.0.1:10002/dev' \
+  go test ./pkg/storage -run OnAService
+```
+
 ## Testing the schema engine
 
 The schema engine has no external dependencies:
